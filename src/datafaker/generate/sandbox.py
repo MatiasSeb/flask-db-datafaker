@@ -1,0 +1,83 @@
+"""Disposable sandbox: copy a schema into a separate database and fill that one instead.
+
+The source database is only read. The sandbox is either a new SQLite file or an empty
+database the user points to (for example a throwaway PostgreSQL container).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import URL, Engine
+
+from datafaker.db.engines import make_engine
+from datafaker.db.introspect import describe_table, list_tables
+from datafaker.db.schema import clone_schema
+from datafaker.generate.export import order_by_dependencies
+from datafaker.generate.generator import GenerationError
+from datafaker.generate.heuristics import suggest
+from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
+
+
+@dataclass
+class SandboxResult:
+    url: URL
+    tables: list[str]
+    rows: dict[str, int]
+
+
+def new_sqlite_url(path: str | Path) -> URL:
+    """URL for a sandbox file that must not exist yet (we never overwrite files)."""
+    file = Path(path).expanduser().resolve()
+    if file.exists():
+        raise GenerationError(f"{file} already exists. Choose a new file name.")
+    if not file.parent.is_dir():
+        raise GenerationError(f"Folder not found: {file.parent}")
+    return URL.create("sqlite", database=str(file))
+
+
+def create_sandbox(
+    source: Engine,
+    target_url: URL,
+    *,
+    tables: Sequence[str] | None = None,
+    rows: int = 100,
+    seed: int | None = None,
+    locale: str = "en_US",
+) -> SandboxResult:
+    if not 0 <= rows <= MAX_ROWS:
+        raise GenerationError(f"Rows must be between 0 and {MAX_ROWS:,}.")
+    if target_url.render_as_string() == source.url.render_as_string():
+        raise GenerationError("The sandbox must be a different database from the source.")
+    names = list(tables) if tables else list_tables(source)
+    if not names:
+        raise GenerationError("The source database has no tables to copy.")
+    ordered = order_by_dependencies(source, names)
+
+    target = make_engine(target_url)
+    try:
+        try:
+            md = clone_schema(source, target, ordered)
+        except ValueError as exc:
+            raise GenerationError(str(exc)) from None
+        counts: dict[str, int] = {}
+        for i, name in enumerate(ordered):
+            if rows == 0:
+                counts[name] = 0
+                continue
+            # Plans come from the source, whose column types are richer than the copy's.
+            info = describe_table(source, name)
+            plans = [suggest(c) for c in info.columns]
+            gen = build_generator(
+                target,
+                info,
+                plans,
+                seed=None if seed is None else seed + i,
+                locale=locale,
+            )
+            counts[name] = insert_rows(target, info, gen, rows, table=md.tables[name]).inserted
+    finally:
+        target.dispose()
+    return SandboxResult(url=target_url, tables=ordered, rows=counts)

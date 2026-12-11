@@ -96,3 +96,11 @@ def test_read_only_session_is_enforced_by_postgres(pg):
             db.execute(text("INSERT INTO plants (code) VALUES ('X')"))
     finally:
         ro.dispose()
+
+
+def test_sandbox_from_postgres_to_sqlite(pg, tmp_path):
+    from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
+
+    _, engine, _ = pg
+    result = create_sandbox(engine, new_sqlite_url(tmp_path / "sb.sqlite"), rows=25, seed=3)
+    assert result.rows == {"plants": 25, "devices": 25, "telemetry": 25}

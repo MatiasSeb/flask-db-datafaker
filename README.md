@@ -28,6 +28,21 @@ Exports are available on every connection: **Download** on a table page (with yo
 
 Foreign keys whose parent table is in the same export point to rows of the export, so the dataset is self-contained; the others point to rows that already exist in your database.
 
+### Sandbox: a throwaway copy of your schema
+
+**Sandbox** copies the structure of your tables (columns, primary, unique and foreign keys, auto-increment keys) into a new SQLite file and fills it, then switches the UI to it. Your database is only read. Point your dashboard at the sandbox and delete the file when you are done.
+
+For a PostgreSQL or MySQL sandbox, start a disposable container and give its URL to the CLI; the target must be empty:
+
+```sh
+docker run --rm -d --name df-sandbox -p 55432:5432 -e POSTGRES_PASSWORD=sandbox postgres:17
+datafaker sandbox --to "postgresql://postgres:sandbox@localhost:55432/postgres" -n 1000
+# ...use it, then:
+docker stop df-sandbox
+```
+
+Types are copied in their portable form: engine-specific ones such as `inet` become text, and server defaults, check constraints and indexes are not copied.
+
 ### Streaming
 
 From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
@@ -45,6 +60,7 @@ datafaker fill machines -n 50            # insert 50 rows and exit
 datafaker fill readings -n 100000 --seed 42 --locale es_CL
 datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
 datafaker export --all -n 1000 -f sqlite -o dataset.sqlite   # opens the database read-only
+datafaker sandbox --to sandbox.sqlite -n 500                  # copy schema, fill the copy
 datafaker serve --port 8000              # web UI (same as plain `datafaker`)
 ```
 
@@ -122,7 +138,8 @@ src/datafaker/
   db/engines.py   supported engines and safe URL building
   db/introspect.py tables, columns, keys
   db/registry.py  open connections, kept server side
-  generate/       strategies, column heuristics, row generator, batch inserts, streaming
+  db/schema.py    portable copy of table definitions
+  generate/       strategies, heuristics, generator, inserts, streaming, export, sandbox
   web/            forms and routes
   templates/, static/
 tests/
@@ -137,7 +154,7 @@ tests/
 - [x] Streaming mode: insert N rows every X seconds for real-time dashboards
 - [x] CLI: `datafaker tables`, `fill`, `stream`
 - [x] Export mode (CSV, JSON, SQL, SQLite) and read-only connections
-- [ ] Disposable local sandbox: copy your schema into a throwaway database and fill that
+- [x] Disposable local sandbox: copy your schema into a throwaway database and fill that
 - [ ] Release on PyPI and ghcr.io
 
 ## License

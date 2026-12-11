@@ -92,3 +92,20 @@ class ExportForm(FlaskForm):
     locale = SelectField("Language of fake data", default="en_US")
     fmt = SelectField("Format", default="csv")
     submit = SubmitField("Download dataset")
+
+
+class SandboxForm(FlaskForm):
+    path = StringField(
+        "New SQLite file",
+        default="datafaker-sandbox.sqlite",
+        validators=[DataRequired(), Length(max=4096)],
+        description="Relative paths are created in the folder where datafaker was started. "
+        "For a PostgreSQL or MySQL sandbox, use `datafaker sandbox --to URL`.",
+    )
+    rows = IntegerField(
+        "Rows per table", default=100, validators=[DataRequired(), NumberRange(min=1, max=100_000)]
+    )
+    seed = IntegerField("Seed", validators=[Optional(), NumberRange(min=0, max=2**32 - 1)])
+    locale = SelectField("Language of fake data", default="en_US")
+    switch = BooleanField("Switch to the sandbox when it is ready", default=True)
+    submit = SubmitField("Create sandbox")
