@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Issue forms, pull request template, security policy, contributing guide and code of conduct.
+
 ## 1.0.0
 
 First release of the rewrite. The 2024 prototype never ran; this version replaces it.
