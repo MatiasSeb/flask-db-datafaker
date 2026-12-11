@@ -1,0 +1,84 @@
+name: Bug report
+description: Something in datafaker does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **never paste passwords or connection URLs with credentials**.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands you ran, or the clicks in the web UI. A minimal table schema (CREATE TABLE) helps a lot.
+      placeholder: |
+        1. datafaker fill --url sqlite:///dev.db readings --rows 100
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Traceback or error message, if any.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: datafaker version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - pipx / pip
+        - uvx / uv tool
+        - Docker image
+        - From source
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      multiple: true
+      options:
+        - SQLite
+        - PostgreSQL
+        - MySQL / MariaDB
+        - Oracle
+        - SQL Server
+    validations:
+      required: true
+  - type: input
+    id: db-version
+    attributes:
+      label: Database version
+      placeholder: "PostgreSQL 16.4"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Which feature?
+      multiple: true
+      options:
+        - Web UI
+        - CLI fill
+        - Streaming
+        - Export (CSV / JSON / SQL / SQLite)
+        - Sandbox
+        - Connection / introspection
+  - type: input
+    id: env
+    attributes:
+      label: OS and Python version
+      placeholder: "Ubuntu 24.04, Python 3.13"
