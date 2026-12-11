@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/MatiasSeb/flask-db-datafaker/discussions
+    about: Ask how to use datafaker or share an idea before opening an issue.
+  - name: Security vulnerability
+    url: https://github.com/MatiasSeb/flask-db-datafaker/security/advisories/new
+    about: Please report security issues privately, not as a public issue.
