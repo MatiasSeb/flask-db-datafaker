@@ -1,6 +1,6 @@
 [project]
 name = "flask-db-datafaker"
-version = "0.6.0.dev0"
+version = "1.0.0"
 description = "Local web tool that connects to your development database and fills its tables with realistic fake data."
 readme = "README.md"
 license = "MIT"
@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Matias Bustos Lagos" }]
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: Flask",
     "Intended Audience :: Developers",

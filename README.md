@@ -2,7 +2,9 @@
 
 A local web tool that connects to your **development** database, reads its tables and fills them with realistic fake data. Built for dashboards and prototypes that need data before the real source (APIs, PLCs, sensors) exists.
 
-> Status: beta. Web UI and CLI to inspect, preview, insert and stream fake data. See [Roadmap](#roadmap).
+[![CI](https://github.com/MatiasSeb/flask-db-datafaker/actions/workflows/ci.yml/badge.svg)](https://github.com/MatiasSeb/flask-db-datafaker/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/flask-db-datafaker)](https://pypi.org/project/flask-db-datafaker/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ## How it works
 
@@ -78,11 +80,14 @@ The CLI uses the suggested plan for every column; use the web UI to customize it
 
 ## Quick start
 
-With [uv](https://docs.astral.sh/uv/):
+With [uv](https://docs.astral.sh/uv/) or pipx:
 
 ```sh
-uvx --from "flask-db-datafaker[all] @ git+https://github.com/MatiasSeb/flask-db-datafaker" datafaker
+uvx --from "flask-db-datafaker[all]" datafaker      # run without installing
+pipx install "flask-db-datafaker[all]"              # or install the `datafaker` command
 ```
+
+Pick only the drivers you need instead of `all`: `postgres`, `mysql`, `oracle`, `mssql`.
 
 Then open http://127.0.0.1:5000, pick your engine and connect.
 
@@ -98,8 +103,7 @@ uv run datafaker
 With Docker (publish the port on localhost only):
 
 ```sh
-docker build -t flask-db-datafaker .
-docker run --rm -p 127.0.0.1:5000:5000 flask-db-datafaker
+docker run --rm -p 127.0.0.1:5000:5000 ghcr.io/matiasseb/flask-db-datafaker
 ```
 
 From inside the container, a database on your machine is reachable at `host.docker.internal`.
@@ -155,7 +159,12 @@ tests/
 - [x] CLI: `datafaker tables`, `fill`, `stream`
 - [x] Export mode (CSV, JSON, SQL, SQLite) and read-only connections
 - [x] Disposable local sandbox: copy your schema into a throwaway database and fill that
-- [ ] Release on PyPI and ghcr.io
+- [x] Release on PyPI and ghcr.io
+- [ ] Ideas: per-column settings in the CLI (a plan file), Parquet export, more industrial profiles
+
+## Releasing
+
+Bump `version` in `pyproject.toml`, add an entry to `CHANGELOG.md`, merge, then push a tag `vX.Y.Z`. The release workflow tests, publishes to PyPI (trusted publishing) and pushes the image to ghcr.io.
 
 ## License
 
