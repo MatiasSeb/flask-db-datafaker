@@ -13,6 +13,7 @@
       <div class="conn">
         <span class="conn-label" title="{{ current_connection.label }}">{{ current_connection.label }}</span>
         <a href="{{ url_for('web.tables') }}">Tables</a>
+        <a href="{{ url_for('web.streams') }}">Streams{% if running_streams %} <span class="badge">{{ running_streams }}</span>{% endif %}</a>
         <form method="post" action="{{ url_for('web.disconnect') }}">
           {{ disconnect_form.csrf_token }}
           <button type="submit" class="link">Disconnect</button>

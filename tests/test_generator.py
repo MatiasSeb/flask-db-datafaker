@@ -140,3 +140,15 @@ def test_pattern():
     p = plan(col("code", Category.STRING, length=8), "pattern", pattern="??-###")
     value = RowGenerator([p], seed=1).rows(1)[0]["code"]
     assert len(value) == 6 and value[2] == "-" and value[:2].isupper() and value[3:].isdigit()
+
+
+def test_timeseries_restarts_on_each_run_and_never_goes_past_now():
+    now = dt.datetime(2026, 1, 1, 12, 0, 0)
+    p = plan(col("at", Category.DATETIME), "timeseries", interval=60)
+    gen = RowGenerator([p], seed=1, now=now)
+    for _ in range(3):  # like streaming ticks
+        batch = [r["at"] for b in gen.iter_batches(2, 1000) for r in b]
+        assert batch == [now - dt.timedelta(minutes=1), now]
+    assert [r["at"] for r in gen.rows(2)] == [now - dt.timedelta(minutes=1), now]
+    batches = [r["at"] for b in gen.iter_batches(5, 2) for r in b]
+    assert batches[-1] == now and batches[0] == now - dt.timedelta(minutes=4)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from flask_wtf import FlaskForm
 from wtforms import (
     BooleanField,
+    FloatField,
     IntegerField,
     PasswordField,
     SelectField,
@@ -62,5 +63,14 @@ class GenerateForm(FlaskForm):
         description="Same seed, same data. Leave empty for random.",
     )
     locale = SelectField("Language of fake data", default="en_US")
+    tick_rows = IntegerField(
+        "Rows per tick", default=1, validators=[Optional(), NumberRange(min=1, max=10_000)]
+    )
+    interval = FloatField(
+        "Every (seconds)",
+        default=1,
+        validators=[Optional(), NumberRange(min=0.1, max=86_400)],
+    )
     preview = SubmitField("Preview")
     insert = SubmitField("Insert rows")
+    stream = SubmitField("Start streaming")

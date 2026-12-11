@@ -76,6 +76,18 @@
       {{ form.insert(class="primary") }}
     </div>
   </div>
+
+  <div class="card run">
+    <div>
+      <h2 class="card-title">Stream live data</h2>
+      <p class="muted">Keeps inserting rows in the background until you stop it, like a sensor feeding a dashboard. Time series columns use the current time.</p>
+    </div>
+    <div class="row3">
+      {{ field(form.tick_rows, inputmode="numeric") }}
+      {{ field(form.interval, inputmode="decimal") }}
+    </div>
+    <div class="actions">{{ form.stream(class="secondary") }}</div>
+  </div>
 </form>
 
 {% if preview is not none %}

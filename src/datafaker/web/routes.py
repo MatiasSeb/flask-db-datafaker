@@ -7,6 +7,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -31,6 +32,7 @@ from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.runner import build_generator, insert_rows, reflect
 from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, strategies_for
+from datafaker.generate.stream import StreamError, StreamManager
 from datafaker.web.forms import (
     EmptyForm,
     GenerateForm,
@@ -47,6 +49,16 @@ SESSION_KEY = "connection_id"
 
 def _registry() -> ConnectionRegistry:
     return current_app.extensions["datafaker.connections"]
+
+
+def _streams() -> StreamManager:
+    return current_app.extensions["datafaker.streams"]
+
+
+def _close_current_connection() -> None:
+    conn_id = session.pop(SESSION_KEY, None)
+    _streams().stop_for_connection(conn_id)
+    _registry().remove(conn_id)
 
 
 def _current_connection() -> Connection | None:
@@ -70,7 +82,13 @@ def _engine_kind(value: str) -> EngineKind:
 
 @bp.app_context_processor
 def inject_globals() -> dict[str, object]:
-    return {"current_connection": _current_connection(), "disconnect_form": EmptyForm()}
+    conn = _current_connection()
+    running = sum(1 for j in _streams().jobs(conn.id) if j.status == "running") if conn else 0
+    return {
+        "current_connection": conn,
+        "disconnect_form": EmptyForm(),
+        "running_streams": running,
+    }
 
 
 @bp.get("/")
@@ -121,7 +139,7 @@ def connect(kind: str):
             reason = getattr(exc, "orig", None) or exc
             flash(f"Could not connect: {reason}", "error")
         else:
-            _registry().remove(session.get(SESSION_KEY))
+            _close_current_connection()
             label = f"{spec.label} · {url.render_as_string(hide_password=True)}"
             conn = _registry().add(engine, label)
             session[SESSION_KEY] = conn.id
@@ -135,8 +153,8 @@ def connect(kind: str):
 def disconnect():
     form = EmptyForm()
     if form.validate_on_submit():
-        _registry().remove(session.pop(SESSION_KEY, None))
-        flash("Disconnected.", "success")
+        _close_current_connection()
+        flash("Disconnected. Running streams were stopped.", "success")
     return redirect(url_for("web.index"))
 
 
@@ -217,13 +235,28 @@ def table_detail(name: str):
                 generator = build_generator(
                     conn.engine, info, plans, seed=form.seed.data, locale=form.locale.data
                 )
+                if form.stream.data:
+                    job = _streams().start(
+                        connection_id=conn.id,
+                        engine=conn.engine,
+                        info=info,
+                        generator=generator,
+                        rows_per_tick=form.tick_rows.data or 1,
+                        interval=float(form.interval.data or 1),
+                    )
+                    flash(
+                        f"Streaming {job.rows_per_tick} row(s) into {info.name} "
+                        f"every {job.interval:g} s.",
+                        "success",
+                    )
+                    return redirect(url_for("web.streams"))
                 if form.insert.data:
                     result = insert_rows(conn.engine, info, generator, form.rows.data)
                     flash(f"Inserted {result.inserted:,} rows into {result.table}.", "success")
                     return redirect(url_for("web.table_detail", name=name))
                 preview_columns = generator.columns
                 preview = generator.rows(min(PREVIEW_ROWS, form.rows.data), total=form.rows.data)
-            except GenerationError as exc:
+            except (GenerationError, StreamError) as exc:
                 flash(str(exc), "error")
             except SQLAlchemyError as exc:
                 flash(
@@ -252,3 +285,33 @@ def _count_rows(conn: Connection, table: str) -> int | None:
             return db.execute(select(func.count()).select_from(t)).scalar_one()
     except SQLAlchemyError:
         return None
+
+
+@bp.get("/streams")
+def streams():
+    conn = _require_connection()
+    jobs = _streams().jobs(conn.id)
+    return render_template("streams.html", jobs=jobs, action_form=EmptyForm())
+
+
+@bp.get("/streams.json")
+def streams_json():
+    conn = _current_connection()
+    jobs = _streams().jobs(conn.id) if conn else []
+    return jsonify([j.as_dict() for j in jobs])
+
+
+@bp.post("/streams/<job_id>/stop")
+def stop_stream(job_id: str):
+    conn = _require_connection()
+    if EmptyForm().validate_on_submit() and not _streams().stop(job_id, connection_id=conn.id):
+        abort(404)
+    return redirect(url_for("web.streams"))
+
+
+@bp.post("/streams/clear")
+def clear_streams():
+    conn = _require_connection()
+    if EmptyForm().validate_on_submit():
+        _streams().clear_finished(conn.id)
+    return redirect(url_for("web.streams"))
