@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_field.html" import field %}
+{% block title %}Connect to {{ spec.label }} · datafaker{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('web.index') }}">← Engines</a></p>
+<h1>Connect to {{ spec.label }}</h1>
+<form method="post" class="card form" novalidate>
+  {{ form.csrf_token }}
+  {% if is_sqlite %}
+    {{ field(form.path, placeholder="/path/to/app.db", autofocus=true) }}
+  {% else %}
+    <div class="row">
+      {{ field(form.host, autofocus=true) }}
+      {{ field(form.port) }}
+    </div>
+    {{ field(form.database) }}
+    <div class="row">
+      {{ field(form.username, autocomplete="username") }}
+      {{ field(form.password, autocomplete="current-password") }}
+    </div>
+    {% if spec.kind.value == 'mssql' %}
+      {{ field(form.odbc_driver) }}
+      {{ field(form.trust_server_certificate) }}
+    {% endif %}
+    {% if spec.kind.value == 'oracle' %}
+      <p class="muted">For Oracle, "Database" is the service name (for example FREEPDB1).</p>
+    {% endif %}
+  {% endif %}
+  <button type="submit" class="primary">{{ form.submit.label.text }}</button>
+</form>
+{% endblock %}

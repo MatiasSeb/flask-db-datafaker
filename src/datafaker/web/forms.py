@@ -1,0 +1,45 @@
+"""WTForms definitions for the connection wizard."""
+
+from __future__ import annotations
+
+from flask_wtf import FlaskForm
+from wtforms import BooleanField, IntegerField, PasswordField, StringField, SubmitField
+from wtforms.validators import DataRequired, Length, NumberRange, Optional, Regexp
+
+# Hostname (RFC 1123 labels), IPv4 or bracket-less IPv6. Docker service names like "db" pass.
+_LABEL = r"[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?"
+HOST_PATTERN = rf"^{_LABEL}(\.{_LABEL})*$|^[0-9a-fA-F:]+$"
+
+
+class ServerConnectionForm(FlaskForm):
+    host = StringField(
+        "Host",
+        default="localhost",
+        validators=[
+            DataRequired(),
+            Length(max=253),
+            Regexp(HOST_PATTERN, message="Enter a hostname or IP address."),
+        ],
+    )
+    port = IntegerField("Port", validators=[Optional(), NumberRange(min=1, max=65535)])
+    username = StringField("Username", validators=[DataRequired(), Length(max=128)])
+    password = PasswordField("Password", validators=[Optional(), Length(max=512)])
+    database = StringField("Database", validators=[DataRequired(), Length(max=128)])
+    odbc_driver = StringField("ODBC driver", validators=[Optional(), Length(max=128)])
+    trust_server_certificate = BooleanField("Trust server certificate", default=True)
+    submit = SubmitField("Connect")
+
+
+class SQLiteConnectionForm(FlaskForm):
+    path = StringField(
+        "Path to the SQLite file",
+        validators=[DataRequired(), Length(max=4096)],
+        description="Absolute path, or relative to the folder where datafaker was started.",
+    )
+    submit = SubmitField("Open")
+
+
+class EmptyForm(FlaskForm):
+    """CSRF-only form for plain POST buttons."""
+
+    submit = SubmitField("Submit")

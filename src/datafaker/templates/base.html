@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}datafaker{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('web.index') }}">datafaker</a>
+    {% if current_connection %}
+      <div class="conn">
+        <span class="conn-label" title="{{ current_connection.label }}">{{ current_connection.label }}</span>
+        <a href="{{ url_for('web.tables') }}">Tables</a>
+        <form method="post" action="{{ url_for('web.disconnect') }}">
+          {{ disconnect_form.csrf_token }}
+          <button type="submit" class="link">Disconnect</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}" role="status">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

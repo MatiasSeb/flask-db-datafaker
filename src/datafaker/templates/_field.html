@@ -1,0 +1,12 @@
+{% macro field(f) %}
+  <div class="field{% if f.errors %} has-error{% endif %}">
+    {% if f.type == 'BooleanField' %}
+      <label class="check">{{ f() }} {{ f.label.text }}</label>
+    {% else %}
+      {{ f.label }}
+      {{ f(**kwargs) }}
+    {% endif %}
+    {% if f.description %}<small class="muted">{{ f.description }}</small>{% endif %}
+    {% for e in f.errors %}<small class="error">{{ e }}</small>{% endfor %}
+  </div>
+{% endmacro %}
