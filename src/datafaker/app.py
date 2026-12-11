@@ -10,6 +10,7 @@ from flask_wtf.csrf import CSRFProtect
 
 from datafaker.config import Settings
 from datafaker.db.registry import ConnectionRegistry
+from datafaker.generate.stream import StreamManager
 
 csrf = CSRFProtect()
 
@@ -22,6 +23,7 @@ def create_app(overrides: Mapping[str, Any] | None = None) -> Flask:
 
     csrf.init_app(app)
     app.extensions["datafaker.connections"] = ConnectionRegistry()
+    app.extensions["datafaker.streams"] = StreamManager()
 
     from datafaker.web.routes import bp
 

@@ -155,3 +155,43 @@ def test_child_before_parent_shows_message(client, sqlite_db):
     res = client.post("/tables/readings", data={"rows": "5", "locale": "en_US", "insert": "1"})
     assert res.status_code == 200
     assert b"Fill that table first" in res.data
+
+
+def test_stream_from_web(client, sqlite_db):
+    import time
+
+    _connect(client, sqlite_db)
+    client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    res = client.post(
+        "/tables/readings",
+        data={"rows": "100", "locale": "en_US", "tick_rows": "3", "interval": "0.1", "stream": "1"},
+    )
+    assert res.status_code == 302 and res.headers["Location"].endswith("/streams")
+    page = client.get("/streams")
+    assert b"readings" in page.data and b"running" in page.data
+    time.sleep(0.35)
+    jobs = client.get("/streams.json").get_json()
+    assert jobs[0]["status"] == "running" and jobs[0]["inserted"] >= 3
+
+    client.post(f"/streams/{jobs[0]['id']}/stop")
+    assert client.get("/streams.json").get_json()[0]["status"] == "stopped"
+    client.post("/streams/clear")
+    assert client.get("/streams.json").get_json() == []
+
+
+def test_disconnect_stops_streams(client, sqlite_db, app):
+    _connect(client, sqlite_db)
+    client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    client.post(
+        "/tables/readings",
+        data={"rows": "1", "locale": "en_US", "tick_rows": "1", "interval": "5", "stream": "1"},
+    )
+    manager = app.extensions["datafaker.streams"]
+    (job,) = [j for jobs in [manager._jobs.values()] for j in jobs]
+    client.post("/disconnect")
+    assert job.status == "stopped"
+
+
+def test_stop_unknown_stream_is_404(client, sqlite_db):
+    _connect(client, sqlite_db)
+    assert client.post("/streams/nope/stop").status_code == 404

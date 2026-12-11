@@ -67,6 +67,7 @@ class RowGenerator:
         self.now = now or dt.datetime.now().replace(microsecond=0)
         self._state: dict[str, Any] = {}
         self._produced = 0
+        self._run_start = 0
         for p in self.plans:
             missing_fk = p.strategy == "foreign_key" and not self.fk_values.get(p.column.name)
             if missing_fk and not p.column.nullable:
@@ -81,10 +82,13 @@ class RowGenerator:
 
     def rows(self, count: int, *, total: int | None = None) -> list[dict[str, Any]]:
         """Generate ``count`` rows. ``total`` is the full run size, used by time series."""
-        total = total or count
+        if total is None:
+            total = count
+            self._run_start = self._produced
         return [self._row(total) for _ in range(count)]
 
     def iter_batches(self, count: int, batch_size: int) -> Iterator[list[dict[str, Any]]]:
+        self._run_start = self._produced  # time series positions restart for each run
         remaining = count
         while remaining > 0:
             n = min(batch_size, remaining)
@@ -187,7 +191,8 @@ class RowGenerator:
                 return self.now - dt.timedelta(seconds=self.rng.randint(0, max(seconds, 0)))
             case "timeseries":
                 interval = int(p["interval"])
-                return self.now - dt.timedelta(seconds=interval * (total - 1 - index))
+                position = index - self._run_start
+                return self.now - dt.timedelta(seconds=interval * (total - 1 - position))
             case "time":
                 return self.faker.time_object()
             case "uuid":

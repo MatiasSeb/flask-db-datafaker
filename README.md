@@ -2,7 +2,7 @@
 
 A local web tool that connects to your **development** database, reads its tables and fills them with realistic fake data. Built for dashboards and prototypes that need data before the real source (APIs, PLCs, sensors) exists.
 
-> Status: alpha. Connect, inspect, preview and insert work today; a streaming mode for real-time dashboards is next. See [Roadmap](#roadmap).
+> Status: beta. Web UI and CLI to inspect, preview, insert and stream fake data. See [Roadmap](#roadmap).
 
 ## How it works
 
@@ -12,6 +12,27 @@ A local web tool that connects to your **development** database, reads its table
 4. Preview ten rows, then insert. Rows go in batches inside a single transaction: either all of them are written or none.
 
 Fill parent tables before child tables, so foreign keys have something to point to.
+
+### Streaming
+
+From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
+
+## Command line
+
+Every command except `serve` takes the database from `--url` or, better, from the `DATAFAKER_URL` environment variable, so the password stays out of your shell history.
+
+```sh
+export DATAFAKER_URL="postgresql://dev:secret@localhost:5432/app"
+
+datafaker tables                         # list tables
+datafaker tables readings                # show how each column would be filled
+datafaker fill machines -n 50            # insert 50 rows and exit
+datafaker fill readings -n 100000 --seed 42 --locale es_CL
+datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
+datafaker serve --port 8000              # web UI (same as plain `datafaker`)
+```
+
+The CLI uses the suggested plan for every column; use the web UI to customize it.
 
 ## Supported databases
 
@@ -54,7 +75,7 @@ From inside the container, a database on your machine is reachable at `host.dock
 ## Options
 
 ```
-datafaker [--host 127.0.0.1] [--port 5000] [--debug]
+datafaker [serve] [--host 127.0.0.1] [--port 5000] [--debug]
 ```
 
 | Environment variable | Default | Purpose |
@@ -85,7 +106,7 @@ src/datafaker/
   db/engines.py   supported engines and safe URL building
   db/introspect.py tables, columns, keys
   db/registry.py  open connections, kept server side
-  generate/       strategies, column heuristics, row generator, batch inserts
+  generate/       strategies, column heuristics, row generator, batch inserts, streaming
   web/            forms and routes
   templates/, static/
 tests/
@@ -97,8 +118,9 @@ tests/
 - [x] Connect to the five engines and inspect tables, columns, PK, FK, unique
 - [x] Fake data generation: SQL type and column-name heuristics with Faker, FK-aware, batch inserts, preview, reproducible seed
 - [x] Industrial profiles (temperature, RPM, wind speed) and time series
-- [ ] Streaming mode: insert N rows every X seconds for real-time dashboards
-- [ ] CLI `datafaker fill` and release on PyPI and ghcr.io
+- [x] Streaming mode: insert N rows every X seconds for real-time dashboards
+- [x] CLI: `datafaker tables`, `fill`, `stream`
+- [ ] Release on PyPI and ghcr.io
 
 ## License
 

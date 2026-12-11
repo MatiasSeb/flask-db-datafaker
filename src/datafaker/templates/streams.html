@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Streams · datafaker{% endblock %}
+{% block content %}
+<h1>Streams</h1>
+<p class="muted">Background inserts for the current connection. They stop when you disconnect or close datafaker.</p>
+{% if jobs %}
+  <div class="table-wrap">
+  <table class="grid" id="streams">
+    <thead><tr><th>Table</th><th>Rate</th><th>Inserted</th><th>Last tick</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr data-id="{{ j.id }}">
+        <td><a href="{{ url_for('web.table_detail', name=j.table) }}"><code>{{ j.table }}</code></a></td>
+        <td>{{ j.rows_per_tick }} every {{ '%g'|format(j.interval) }} s</td>
+        <td data-field="inserted">{{ '{:,}'.format(j.inserted) }}</td>
+        <td data-field="last_tick_at">{{ j.last_tick_at.strftime('%H:%M:%S') if j.last_tick_at else '—' }}</td>
+        <td data-field="status"><span class="tag status-{{ j.status }}">{{ j.status }}</span>{% if j.error %}<small class="error">{{ j.error }}</small>{% endif %}</td>
+        <td>
+          {% if j.status == 'running' %}
+            <form method="post" action="{{ url_for('web.stop_stream', job_id=j.id) }}">
+              {{ action_form.csrf_token }}<button type="submit" class="secondary">Stop</button>
+            </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <form method="post" action="{{ url_for('web.clear_streams') }}" class="actions spaced">
+    {{ action_form.csrf_token }}<button type="submit" class="link">Clear finished streams</button>
+  </form>
+  <script>
+    // Refresh counters every 2 s; reload when a stream changes status so buttons stay right.
+    const rows = () => document.querySelectorAll("#streams tbody tr");
+    setInterval(async () => {
+      const res = await fetch("{{ url_for('web.streams_json') }}");
+      if (!res.ok) return;
+      const data = Object.fromEntries((await res.json()).map((j) => [j.id, j]));
+      for (const tr of rows()) {
+        const j = data[tr.dataset.id];
+        if (!j) continue;
+        tr.querySelector('[data-field="inserted"]').textContent = j.inserted.toLocaleString("en-US");
+        if (j.last_tick_at) tr.querySelector('[data-field="last_tick_at"]').textContent = j.last_tick_at.slice(11, 19);
+        if (tr.querySelector('[data-field="status"] .tag').textContent !== j.status) location.reload();
+      }
+    }, 2000);
+  </script>
+{% else %}
+  <div class="card empty">
+    <p>No streams yet.</p>
+    <p class="muted">Open a table and use "Start streaming" to feed it live data.</p>
+  </div>
+{% endif %}
+{% endblock %}
