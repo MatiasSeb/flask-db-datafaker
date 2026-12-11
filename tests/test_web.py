@@ -237,3 +237,36 @@ def test_export_page(client, sqlite_db):
 
     res = client.post("/export", data={"fmt": "csv", "locale": "en_US"})
     assert b"Choose at least one table." in res.data
+
+
+def test_sandbox_page_creates_and_switches(client, sqlite_db, tmp_path):
+    before = sqlite_db.read_bytes()
+    client.post("/connect/sqlite", data={"path": str(sqlite_db), "read_only": "y"})
+    assert b"machines" in client.get("/sandbox").data
+    target = tmp_path / "sb.sqlite"
+    res = client.post(
+        "/sandbox",
+        data={
+            "table": ["machines", "readings"],
+            "path": str(target),
+            "rows": "15",
+            "locale": "en_US",
+            "switch": "y",
+        },
+    )
+    assert res.status_code == 302 and res.headers["Location"].endswith("/tables")
+    page = client.get("/tables")
+    assert b"sandbox" in page.data and b"read-only" not in page.data
+    assert target.exists() and sqlite_db.read_bytes() == before
+
+    # the sandbox connection is writable
+    res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    assert res.status_code == 302
+
+
+def test_sandbox_page_needs_a_table(client, sqlite_db, tmp_path):
+    _connect(client, sqlite_db)
+    res = client.post(
+        "/sandbox", data={"path": str(tmp_path / "x.sqlite"), "rows": "5", "locale": "en_US"}
+    )
+    assert b"Choose at least one table." in res.data

@@ -73,3 +73,16 @@ def test_export_command(sqlite_db, tmp_path, capsys):
     assert out.read_bytes().startswith(b"PK")
     assert sqlite_db.read_bytes() == before
     assert main(["export", "--url", url]) == 1
+
+
+def test_sandbox_command(sqlite_db, tmp_path, capsys):
+    before = sqlite_db.read_bytes()
+    target = tmp_path / "sb.sqlite"
+    url = f"sqlite:///{sqlite_db}"
+    assert main(["sandbox", "--url", url, "--to", str(target), "-n", "12"]) == 0
+    out = capsys.readouterr().out
+    assert "Sandbox ready with 2 table(s), 12 rows each." in out
+    assert rows(target, "readings") == 12
+    assert sqlite_db.read_bytes() == before
+    assert main(["sandbox", "--url", url, "--to", str(target)]) == 1
+    assert "already exists" in capsys.readouterr().err

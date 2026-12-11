@@ -20,6 +20,7 @@ from datafaker.generate.export import ExportFormat, TableRequest, export
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import suggest
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
+from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.stream import StreamError, StreamJob, run_stream
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -29,7 +30,7 @@ URL_HELP = (
     "Defaults to the DATAFAKER_URL environment variable, which keeps passwords out of "
     "your shell history."
 )
-COMMANDS = {"serve", "tables", "fill", "stream", "export"}
+COMMANDS = {"serve", "tables", "fill", "stream", "export", "sandbox"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -97,6 +98,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--seed", type=int, help="Same seed, same data.")
     export.add_argument("--locale", default="en_US", choices=sorted(LOCALES))
+
+    sandbox = sub.add_parser(
+        "sandbox",
+        help="Copy the schema into a separate database and fill that one; the source is only read.",
+    )
+    sandbox.add_argument("tables", nargs="*", help="Tables to copy (default: all).")
+    sandbox.add_argument("--url", help=URL_HELP)
+    sandbox.add_argument(
+        "--to",
+        required=True,
+        help="A new SQLite file path, or the URL of an EMPTY database (e.g. a throwaway "
+        "Docker container).",
+    )
+    sandbox.add_argument("-n", "--rows", type=int, default=100, help="Rows per table.")
+    sandbox.add_argument("--seed", type=int, help="Same seed, same data.")
+    sandbox.add_argument("--locale", default="en_US", choices=sorted(LOCALES))
     return parser
 
 
@@ -117,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_stream(args)
             case "export":
                 return cmd_export(args)
+            case "sandbox":
+                return cmd_sandbox(args)
     except (GenerationError, StreamError, LookupError, ValueError) as exc:
         return fail(str(exc).strip("'\""))
     except ModuleNotFoundError as exc:
@@ -164,6 +183,17 @@ def connect(raw_url: str | None, *, read_only: bool = False) -> Engine:
     if read_only and url.get_backend_name() == "sqlite" and url.database:
         url = build_sqlite_url(url.database, read_only=True)
     return make_engine(url, read_only=read_only)
+
+
+def cmd_sandbox(args: argparse.Namespace) -> int:
+    source = connect(args.url, read_only=True)
+    target = resolve_url(args.to) if "://" in args.to else new_sqlite_url(args.to)
+    result = create_sandbox(
+        source, target, tables=args.tables, rows=args.rows, seed=args.seed, locale=args.locale
+    )
+    print(f"Sandbox ready with {len(result.tables)} table(s), {args.rows:,} rows each.")
+    print(f"Use it with: DATAFAKER_URL='{result.url.render_as_string(hide_password=True)}'")
+    return 0
 
 
 def cmd_export(args: argparse.Namespace) -> int:

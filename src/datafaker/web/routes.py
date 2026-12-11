@@ -44,12 +44,14 @@ from datafaker.generate.export import (
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.runner import build_generator, insert_rows, reflect
+from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, strategies_for
 from datafaker.generate.stream import StreamError, StreamManager
 from datafaker.web.forms import (
     EmptyForm,
     ExportForm,
     GenerateForm,
+    SandboxForm,
     ServerConnectionForm,
     SQLiteConnectionForm,
 )
@@ -366,6 +368,50 @@ def export_page():
             flash(f"Could not read the database: {getattr(exc, 'orig', None) or exc}", "error")
 
     return render_template("export.html", form=form, tables=names, selected=selected, rows=rows)
+
+
+@bp.route("/sandbox", methods=["GET", "POST"])
+def sandbox():
+    conn = _require_connection()
+    form = SandboxForm()
+    form.locale.choices = list(LOCALES.items())
+    names = list_tables(conn.engine)
+    selected = set(request.form.getlist("table")) if form.is_submitted() else set(names)
+
+    if form.validate_on_submit():
+        try:
+            chosen = [n for n in names if n in selected]
+            if not chosen:
+                raise GenerationError("Choose at least one table.")
+            result = create_sandbox(
+                conn.engine,
+                new_sqlite_url(form.path.data.strip()),
+                tables=chosen,
+                rows=form.rows.data,
+                seed=form.seed.data,
+                locale=form.locale.data,
+            )
+        except GenerationError as exc:
+            flash(str(exc), "error")
+        except SQLAlchemyError as exc:
+            flash(f"Could not create the sandbox: {getattr(exc, 'orig', None) or exc}", "error")
+        else:
+            path = result.url.database
+            flash(
+                f"Sandbox ready at {path} with {len(result.tables)} table(s). "
+                "Your database was only read.",
+                "success",
+            )
+            if form.switch.data:
+                _close_current_connection()
+                engine = make_engine(result.url)
+                spec = ENGINES[EngineKind.SQLITE]
+                new = _registry().add(engine, f"{spec.label} sandbox · {path}")
+                session[SESSION_KEY] = new.id
+                return redirect(url_for("web.tables"))
+            return redirect(url_for("web.sandbox"))
+
+    return render_template("sandbox.html", form=form, tables=names, selected=selected)
 
 
 @bp.get("/streams")

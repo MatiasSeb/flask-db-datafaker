@@ -22,19 +22,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import (
-    Column,
-    Engine,
-    ForeignKeyConstraint,
-    MetaData,
-    Table,
-    Text,
-    create_engine,
-    insert,
-)
+from sqlalchemy import Engine, create_engine, insert
 from sqlalchemy.engine import Dialect
 
 from datafaker.db.introspect import TableInfo, describe_table
+from datafaker.db.schema import portable_metadata
 from datafaker.generate.generator import GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.runner import MAX_ROWS, build_generator
@@ -260,27 +252,7 @@ def write_sql(tables: Sequence[TableData], dialect: Dialect) -> bytes:
 
 def write_sqlite(tables: Sequence[TableData], source: Engine) -> bytes:
     """Recreate the exported tables (generic types, keys) in a new SQLite file."""
-    md = MetaData()
-    exported = {t.info.name for t in tables}
-    for t in tables:
-        reflected = Table(t.info.name, MetaData(), autoload_with=source)
-        columns = []
-        for col in reflected.columns:
-            try:
-                col_type = col.type.as_generic()
-            except NotImplementedError:
-                col_type = Text()
-            columns.append(
-                Column(col.name, col_type, primary_key=col.primary_key, nullable=col.nullable)
-            )
-        fks = [
-            ForeignKeyConstraint(
-                list(fk.columns), [f"{fk.referred_table}.{c}" for c in fk.referred_columns]
-            )
-            for fk in t.info.foreign_keys
-            if fk.referred_table in exported
-        ]
-        Table(t.info.name, md, *columns, *fks)
+    md = portable_metadata(source, [t.info.name for t in tables])
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "dataset.sqlite"

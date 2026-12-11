@@ -90,13 +90,16 @@ def insert_rows(
     *,
     batch_size: int = 1000,
     on_progress: Callable[[int], None] | None = None,
+    table: Table | None = None,
 ) -> InsertResult:
     """Insert ``count`` generated rows in one transaction: all of them, or none."""
     if not 1 <= count <= MAX_ROWS:
         raise GenerationError(f"Rows must be between 1 and {MAX_ROWS:,}.")
     if not generator.columns:
         raise GenerationError("Every column is left to the database: nothing to generate.")
-    table = reflect(engine, info.name)
+    # A known Table keeps the original column types (e.g. UUID in a SQLite copy), which
+    # reflection alone would lose.
+    table = table if table is not None else reflect(engine, info.name)
     done = 0
     with engine.begin() as db:
         for batch in generator.iter_batches(count, batch_size):

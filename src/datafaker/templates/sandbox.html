@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_field.html" import field %}
+{% block title %}Sandbox · datafaker{% endblock %}
+{% block content %}
+<h1>Create a sandbox</h1>
+<p class="muted">Copies the structure of the chosen tables (columns, keys, foreign keys) into a new SQLite file and fills it with fake data. Your database is only read. Point your dashboard or app at the sandbox and delete the file when you are done.</p>
+<form method="post" novalidate>
+  {{ form.csrf_token }}
+  {% if tables %}
+  <div class="table-wrap">
+    <table class="grid">
+      <thead><tr><th>Copy</th><th>Table</th></tr></thead>
+      <tbody>
+        {% for name in tables %}
+          <tr>
+            <td><input type="checkbox" name="table" value="{{ name }}" id="s-{{ loop.index }}"{% if name in selected %} checked{% endif %}></td>
+            <td><label for="s-{{ loop.index }}"><code>{{ name }}</code></label></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card run">
+    {{ field(form.path) }}
+    <div class="row3">
+      {{ field(form.rows, inputmode="numeric") }}
+      {{ field(form.seed, inputmode="numeric") }}
+      {{ field(form.locale) }}
+    </div>
+    {{ field(form.switch) }}
+    <div class="actions">{{ form.submit(class="primary") }}</div>
+  </div>
+  {% else %}
+    <div class="card empty"><p>This database has no tables to copy.</p></div>
+  {% endif %}
+</form>
+{% endblock %}
