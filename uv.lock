@@ -222,7 +222,7 @@ wheels = [
 
 [[package]]
 name = "flask-db-datafaker"
-version = "0.6.0.dev0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "faker" },

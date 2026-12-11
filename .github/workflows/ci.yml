@@ -51,3 +51,12 @@ jobs:
         run: uv sync --locked --extra postgres
       - name: Integration tests
         run: uv run pytest tests/test_postgres.py -v
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image and run its CLI
+        run: |
+          docker build -t datafaker-ci .
+          docker run --rm datafaker-ci /app/.venv/bin/datafaker --help
