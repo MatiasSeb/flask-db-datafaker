@@ -2,6 +2,7 @@
 {% block title %}Tables · datafaker{% endblock %}
 {% block content %}
 <h1>Tables</h1>
+<p class="muted">Open a table to fill it, or <a href="{{ url_for('web.export_page') }}">export a dataset</a> of several tables without writing to the database.</p>
 {% if tables %}
   <ul class="table-list">
     {% for name in tables %}

@@ -34,8 +34,14 @@ def build_generator(
     *,
     seed: int | None,
     locale: str,
+    fk_values_override: dict[str, list[Any]] | None = None,
 ) -> RowGenerator:
-    """Create a generator primed with data from the database (FK targets, used keys)."""
+    """Create a generator primed with data from the database (FK targets, used keys).
+
+    ``fk_values_override`` gives the candidate values for some FK columns instead of reading
+    them from the referenced table, e.g. the keys of parent rows generated in the same export.
+    """
+    fk_values_override = fk_values_override or {}
     table = reflect(engine, info.name)
     fk_values: dict[str, list[Any]] = {}
     existing_unique: dict[str, set[Any]] = {}
@@ -43,7 +49,9 @@ def build_generator(
     with engine.connect() as db:
         for plan in plans:
             col = plan.column
-            if plan.strategy == "foreign_key" and col.foreign_key:
+            if plan.strategy == "foreign_key" and col.name in fk_values_override:
+                fk_values[col.name] = list(fk_values_override[col.name])
+            elif plan.strategy == "foreign_key" and col.foreign_key:
                 ref_table, ref_col = col.foreign_key.rsplit(".", 1)
                 target = reflect(engine, ref_table) if ref_table != info.name else table
                 rows = db.execute(

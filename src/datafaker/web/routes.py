@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+
 from flask import (
     Blueprint,
     abort,
@@ -11,6 +13,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     session,
     url_for,
 )
@@ -24,10 +27,20 @@ from datafaker.db.engines import (
     ServerCredentials,
     build_server_url,
     build_sqlite_url,
+    database_enforces_read_only,
     make_engine,
 )
 from datafaker.db.introspect import ColumnInfo, TableInfo, describe_table, list_tables
 from datafaker.db.registry import Connection, ConnectionRegistry
+from datafaker.generate.export import (
+    FORMAT_LABELS,
+    ExportFile,
+    ExportFormat,
+    TableRequest,
+)
+from datafaker.generate.export import (
+    export as export_dataset,
+)
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.runner import build_generator, insert_rows, reflect
@@ -35,6 +48,7 @@ from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, st
 from datafaker.generate.stream import StreamError, StreamManager
 from datafaker.web.forms import (
     EmptyForm,
+    ExportForm,
     GenerateForm,
     ServerConnectionForm,
     SQLiteConnectionForm,
@@ -107,9 +121,10 @@ def connect(kind: str):
         form.odbc_driver.data = DEFAULT_MSSQL_DRIVER
 
     if form.validate_on_submit():
+        read_only = bool(form.read_only.data)
         try:
             if is_sqlite:
-                url = build_sqlite_url(form.path.data)
+                url = build_sqlite_url(form.path.data, read_only=read_only)
             else:
                 url = build_server_url(
                     engine_kind,
@@ -123,7 +138,7 @@ def connect(kind: str):
                         trust_server_certificate=form.trust_server_certificate.data,
                     ),
                 )
-            engine = make_engine(url, current_app.config["CONNECT_TIMEOUT"])
+            engine = make_engine(url, current_app.config["CONNECT_TIMEOUT"], read_only=read_only)
             ping = "SELECT 1 FROM DUAL" if engine_kind is EngineKind.ORACLE else "SELECT 1"
             with engine.connect() as db:
                 db.execute(text(ping))
@@ -141,9 +156,18 @@ def connect(kind: str):
         else:
             _close_current_connection()
             label = f"{spec.label} · {url.render_as_string(hide_password=True)}"
-            conn = _registry().add(engine, label)
+            conn = _registry().add(engine, label, read_only=read_only)
             session[SESSION_KEY] = conn.id
-            flash("Connected.", "success")
+            if not read_only:
+                flash("Connected.", "success")
+            elif database_enforces_read_only(url):
+                flash("Connected read-only: the database itself will refuse any write.", "success")
+            else:
+                flash(
+                    f"Connected read-only. {spec.label} has no session-wide read-only switch, "
+                    "so datafaker blocks writes itself; a read-only database user is safer.",
+                    "warning",
+                )
             return redirect(url_for("web.tables"))
 
     return render_template("connect.html", spec=spec, form=form, is_sqlite=is_sqlite)
@@ -223,6 +247,7 @@ def table_detail(name: str):
 
     form = GenerateForm()
     form.locale.choices = list(LOCALES.items())
+    form.fmt.choices = [(f.value, label) for f, label in FORMAT_LABELS.items()]
     plans = [suggest(c) for c in info.columns]
     column_errors: dict[str, str] = {}
     preview: list[dict] | None = None
@@ -232,6 +257,17 @@ def table_detail(name: str):
         plans, column_errors = _plans_from_form(info)
         if form.validate() and not column_errors:
             try:
+                if form.export.data:
+                    file = export_dataset(
+                        conn.engine,
+                        [TableRequest(info.name, form.rows.data, plans)],
+                        ExportFormat(form.fmt.data),
+                        seed=form.seed.data,
+                        locale=form.locale.data,
+                    )
+                    return _download(file)
+                if conn.read_only and (form.insert.data or form.stream.data):
+                    raise GenerationError("This connection is read-only: export a dataset instead.")
                 generator = build_generator(
                     conn.engine, info, plans, seed=form.seed.data, locale=form.locale.data
                 )
@@ -285,6 +321,51 @@ def _count_rows(conn: Connection, table: str) -> int | None:
             return db.execute(select(func.count()).select_from(t)).scalar_one()
     except SQLAlchemyError:
         return None
+
+
+def _download(file: ExportFile):
+    return send_file(
+        io.BytesIO(file.content),
+        mimetype=file.mimetype,
+        as_attachment=True,
+        download_name=file.filename,
+    )
+
+
+@bp.route("/export", methods=["GET", "POST"])
+def export_page():
+    conn = _require_connection()
+    form = ExportForm()
+    form.locale.choices = list(LOCALES.items())
+    form.fmt.choices = [(f.value, label) for f, label in FORMAT_LABELS.items()]
+    names = list_tables(conn.engine)
+    selected = set(request.form.getlist("table")) if form.is_submitted() else set()
+    rows: dict[str, str] = {n: request.form.get(f"rows-{n}", "100") for n in names}
+
+    if form.validate_on_submit():
+        requests_: list[TableRequest] = []
+        try:
+            for name in names:
+                if name in selected:
+                    try:
+                        count = int(rows[name])
+                    except ValueError:
+                        raise GenerationError(f"Rows for {name} must be a whole number.") from None
+                    requests_.append(TableRequest(name, count))
+            file = export_dataset(
+                conn.engine,
+                requests_,
+                ExportFormat(form.fmt.data),
+                seed=form.seed.data,
+                locale=form.locale.data,
+            )
+            return _download(file)
+        except GenerationError as exc:
+            flash(str(exc), "error")
+        except SQLAlchemyError as exc:
+            flash(f"Could not read the database: {getattr(exc, 'orig', None) or exc}", "error")
+
+    return render_template("export.html", form=form, tables=names, selected=selected, rows=rows)
 
 
 @bp.get("/streams")

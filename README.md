@@ -13,6 +13,21 @@ A local web tool that connects to your **development** database, reads its table
 
 Fill parent tables before child tables, so foreign keys have something to point to.
 
+### Not writing to your database
+
+If you don't want datafaker to touch your data, tick **Read-only** when connecting. The app then only offers to export: on PostgreSQL and MySQL the session itself is read-only and SQLite is opened read-only; on Oracle and SQL Server datafaker refuses writes on its side, so use a database user with read-only grants there.
+
+Exports are available on every connection: **Download** on a table page (with your column settings) or the **Export** page for several tables at once. Formats:
+
+| Format | Contents |
+|---|---|
+| CSV | one file, or a zip with one CSV per table |
+| JSON | `{"table": [rows...]}` |
+| SQL | `INSERT` script for your engine, in foreign key order, that also moves auto-increment counters |
+| SQLite | a ready to use `.sqlite` file with the tables, keys and rows |
+
+Foreign keys whose parent table is in the same export point to rows of the export, so the dataset is self-contained; the others point to rows that already exist in your database.
+
 ### Streaming
 
 From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
@@ -29,6 +44,7 @@ datafaker tables readings                # show how each column would be filled
 datafaker fill machines -n 50            # insert 50 rows and exit
 datafaker fill readings -n 100000 --seed 42 --locale es_CL
 datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
+datafaker export --all -n 1000 -f sqlite -o dataset.sqlite   # opens the database read-only
 datafaker serve --port 8000              # web UI (same as plain `datafaker`)
 ```
 
@@ -92,7 +108,7 @@ datafaker is meant to run on your own machine against databases you own. It bind
 
 ```sh
 uv sync --all-extras
-uv run pytest
+uv run pytest            # PostgreSQL tests run when DATAFAKER_TEST_PG_URL is set
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -120,6 +136,8 @@ tests/
 - [x] Industrial profiles (temperature, RPM, wind speed) and time series
 - [x] Streaming mode: insert N rows every X seconds for real-time dashboards
 - [x] CLI: `datafaker tables`, `fill`, `stream`
+- [x] Export mode (CSV, JSON, SQL, SQLite) and read-only connections
+- [ ] Disposable local sandbox: copy your schema into a throwaway database and fill that
 - [ ] Release on PyPI and ghcr.io
 
 ## License

@@ -17,6 +17,7 @@ class Connection:
     id: str
     label: str
     engine: Engine
+    read_only: bool = False
 
 
 class ConnectionRegistry:
@@ -24,8 +25,10 @@ class ConnectionRegistry:
         self._items: dict[str, Connection] = {}
         self._lock = threading.Lock()
 
-    def add(self, engine: Engine, label: str) -> Connection:
-        conn = Connection(id=secrets.token_urlsafe(16), label=label, engine=engine)
+    def add(self, engine: Engine, label: str, *, read_only: bool = False) -> Connection:
+        conn = Connection(
+            id=secrets.token_urlsafe(16), label=label, engine=engine, read_only=read_only
+        )
         with self._lock:
             self._items[conn.id] = conn
         return conn
