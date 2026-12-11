@@ -52,3 +52,17 @@ button { font: inherit; cursor: pointer; }
 .tag { display: inline-block; font-size: .75rem; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; margin-right: 4px; }
 .tag-fk { border-color: var(--accent); }
 @media (max-width: 600px) { .row { grid-template-columns: 1fr; } .conn-label { display: none; } }
+h2 { font-size: 1.15rem; margin: calc(var(--space)*4) 0 var(--space); }
+select, .field select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; max-width: 100%; }
+.plan td { vertical-align: middle; }
+.plan tr.has-error td { background: color-mix(in srgb, var(--err) 6%, transparent); }
+.fill { display: flex; flex-wrap: wrap; gap: var(--space); align-items: flex-end; }
+.param { display: flex; flex-direction: column; gap: 2px; font-size: .75rem; color: var(--muted); }
+.param input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: .875rem; min-width: 0; width: 14ch; }
+.param input.num { width: 9ch; }
+.run { margin-top: calc(var(--space)*3); display: flex; flex-direction: column; gap: calc(var(--space)*2); }
+.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--space)*2); }
+.actions { display: flex; gap: var(--space); }
+.secondary { padding: 8px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: 600; }
+.container { max-width: 1120px; }
+@media (max-width: 700px) { .row3 { grid-template-columns: 1fr; } }

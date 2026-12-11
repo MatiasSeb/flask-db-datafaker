@@ -1,27 +1,102 @@
 {% extends "base.html" %}
+{% from "_field.html" import field %}
 {% block title %}{{ table.name }} · datafaker{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('web.tables') }}">← Tables</a></p>
 <h1>{{ table.name }}</h1>
-<p class="muted">{{ table.columns|length }} columns. Fake data generation for this table arrives in the next version.</p>
-<div class="table-wrap">
-<table class="grid">
-  <thead><tr><th>Column</th><th>Type</th><th>Null</th><th>Keys</th><th>Default</th></tr></thead>
-  <tbody>
-  {% for c in table.columns %}
-    <tr>
-      <td><code>{{ c.name }}</code></td>
-      <td>{{ c.type }}</td>
-      <td>{{ 'yes' if c.nullable else 'no' }}</td>
-      <td>
-        {% if c.primary_key %}<span class="tag">PK</span>{% endif %}
-        {% if c.unique and not c.primary_key %}<span class="tag">unique</span>{% endif %}
-        {% if c.foreign_key %}<span class="tag tag-fk">→ {{ c.foreign_key }}</span>{% endif %}
-      </td>
-      <td>{% if c.default %}<code>{{ c.default }}</code>{% endif %}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+<p class="muted">
+  {{ table.columns|length }} columns{% if row_count is not none %} · {{ '{:,}'.format(row_count) }} rows today{% endif %}.
+  Pick how each column is filled, preview, then insert.
+</p>
+
+<form method="post" id="generate" novalidate>
+  {{ form.csrf_token }}
+  <div class="table-wrap">
+  <table class="grid plan">
+    <thead><tr><th>Column</th><th>Type</th><th>Keys</th><th>Fill with</th></tr></thead>
+    <tbody>
+    {% for c in table.columns %}
+      {% set i = loop.index0 %}
+      {% set plan = plans[i] %}
+      <tr{% if column_errors.get(c.name) %} class="has-error"{% endif %}>
+        <td><code>{{ c.name }}</code></td>
+        <td>{{ c.type }}{% if not c.nullable %} <span class="muted">not null</span>{% endif %}</td>
+        <td>
+          {% if c.primary_key %}<span class="tag">PK</span>{% endif %}
+          {% if c.unique and not c.primary_key %}<span class="tag">unique</span>{% endif %}
+          {% if c.foreign_key %}<span class="tag tag-fk">→ {{ c.foreign_key }}</span>{% endif %}
+        </td>
+        <td>
+          <div class="fill">
+            <select name="c{{ i }}-strategy" aria-label="How to fill {{ c.name }}" data-autosubmit>
+              {% for s in options[c.name] %}
+                <option value="{{ s.key }}"{% if s.key == plan.strategy %} selected{% endif %}>{{ s.label }}</option>
+              {% endfor %}
+              {% if 'db_default' not in options[c.name]|map(attribute='key') %}
+                <option value="db_default"{% if plan.strategy == 'db_default' %} selected{% endif %}>Leave to the database</option>
+              {% endif %}
+            </select>
+            {% for p in strategies[plan.strategy].params %}
+              <label class="param">
+                <span>{{ p.label }}</span>
+                {% if p.kind == 'choice' %}
+                  <select name="c{{ i }}-{{ p.key }}">
+                    {% for value, label in p.choices %}
+                      <option value="{{ value }}"{% if value == plan.params.get(p.key) %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                  </select>
+                {% else %}
+                  <input name="c{{ i }}-{{ p.key }}" value="{{ plan.params.get(p.key, '') }}"
+                         {% if p.kind in ['int', 'float'] %}inputmode="decimal" class="num"{% endif %}>
+                {% endif %}
+              </label>
+            {% endfor %}
+            {% if c.nullable and plan.strategy not in ['null', 'db_default'] %}
+              <label class="param"><span>% NULL</span>
+                <input name="c{{ i }}-null_pct" value="{{ plan.null_pct }}" inputmode="numeric" class="num">
+              </label>
+            {% endif %}
+          </div>
+          {% if column_errors.get(c.name) %}<small class="error">{{ column_errors[c.name] }}</small>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="card run">
+    <div class="row3">
+      {{ field(form.rows, inputmode="numeric") }}
+      {{ field(form.seed, inputmode="numeric") }}
+      {{ field(form.locale) }}
+    </div>
+    <div class="actions">
+      {{ form.preview(class="secondary", id="preview-btn") }}
+      {{ form.insert(class="primary") }}
+    </div>
+  </div>
+</form>
+
+{% if preview is not none %}
+  <h2>Preview</h2>
+  <p class="muted">First {{ preview|length }} of {{ '{:,}'.format(form.rows.data) }} rows. Nothing has been written yet.</p>
+  <div class="table-wrap">
+    <table class="grid">
+      <thead><tr>{% for name in preview_columns %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in preview %}
+          <tr>{% for name in preview_columns %}<td>{% if row[name] is none %}<span class="muted">NULL</span>{% else %}{{ row[name] }}{% endif %}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
+<script>
+  // Changing a column's strategy refreshes the form so its own parameters appear.
+  document.querySelectorAll("[data-autosubmit]").forEach((el) => {
+    el.addEventListener("change", () => document.getElementById("preview-btn").click());
+  });
+</script>
 {% endblock %}

@@ -9,10 +9,11 @@ from flask import (
     flash,
     redirect,
     render_template,
+    request,
     session,
     url_for,
 )
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from datafaker.db.engines import (
@@ -24,9 +25,20 @@ from datafaker.db.engines import (
     build_sqlite_url,
     make_engine,
 )
-from datafaker.db.introspect import describe_table, list_tables
+from datafaker.db.introspect import ColumnInfo, TableInfo, describe_table, list_tables
 from datafaker.db.registry import Connection, ConnectionRegistry
-from datafaker.web.forms import EmptyForm, ServerConnectionForm, SQLiteConnectionForm
+from datafaker.generate.generator import LOCALES, GenerationError
+from datafaker.generate.heuristics import ColumnPlan, suggest
+from datafaker.generate.runner import build_generator, insert_rows, reflect
+from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, strategies_for
+from datafaker.web.forms import (
+    EmptyForm,
+    GenerateForm,
+    ServerConnectionForm,
+    SQLiteConnectionForm,
+)
+
+PREVIEW_ROWS = 10
 
 bp = Blueprint("web", __name__)
 
@@ -139,7 +151,48 @@ def tables():
     return render_template("tables.html", tables=names)
 
 
-@bp.get("/tables/<path:name>")
+def _options(col: ColumnInfo) -> list[Strategy]:
+    return strategies_for(col.category, has_fk=bool(col.foreign_key), nullable=col.nullable)
+
+
+def _plans_from_form(info: TableInfo) -> tuple[list[ColumnPlan], dict[str, str]]:
+    """Read the per-column strategy fields. Returns plans and per-column error messages."""
+    plans: list[ColumnPlan] = []
+    errors: dict[str, str] = {}
+    for i, col in enumerate(info.columns):
+        base = suggest(col)
+        allowed = {
+            s.key
+            for s in strategies_for(
+                col.category, has_fk=bool(col.foreign_key), nullable=col.nullable
+            )
+        }
+        allowed.add("db_default")
+        key = request.form.get(f"c{i}-strategy", base.strategy)
+        if key not in allowed:
+            errors[col.name] = "This option does not fit the column type."
+            plans.append(base)
+            continue
+        raw = {p.key: request.form.get(f"c{i}-{p.key}", "") for p in STRATEGIES[key].params}
+        fallback = base.params if key == base.strategy else None
+        try:
+            params = parse_params(key, raw, fallback)
+        except ValueError as exc:
+            errors[col.name] = str(exc)
+            params = dict(fallback or {})
+        null_pct = 0
+        if col.nullable:
+            try:
+                null_pct = int(request.form.get(f"c{i}-null_pct") or 0)
+            except ValueError:
+                errors[col.name] = "% NULL must be a whole number."
+            if not 0 <= null_pct <= 100:
+                errors[col.name] = "% NULL must be between 0 and 100."
+        plans.append(ColumnPlan(col, key, params, null_pct))
+    return plans, errors
+
+
+@bp.route("/tables/<path:name>", methods=["GET", "POST"])
 def table_detail(name: str):
     conn = _require_connection()
     try:
@@ -149,4 +202,53 @@ def table_detail(name: str):
     except SQLAlchemyError as exc:
         flash(f"Could not read table: {getattr(exc, 'orig', None) or exc}", "error")
         return redirect(url_for("web.tables"))
-    return render_template("table.html", table=info)
+
+    form = GenerateForm()
+    form.locale.choices = list(LOCALES.items())
+    plans = [suggest(c) for c in info.columns]
+    column_errors: dict[str, str] = {}
+    preview: list[dict] | None = None
+    preview_columns: list[str] = []
+
+    if form.is_submitted():
+        plans, column_errors = _plans_from_form(info)
+        if form.validate() and not column_errors:
+            try:
+                generator = build_generator(
+                    conn.engine, info, plans, seed=form.seed.data, locale=form.locale.data
+                )
+                if form.insert.data:
+                    result = insert_rows(conn.engine, info, generator, form.rows.data)
+                    flash(f"Inserted {result.inserted:,} rows into {result.table}.", "success")
+                    return redirect(url_for("web.table_detail", name=name))
+                preview_columns = generator.columns
+                preview = generator.rows(min(PREVIEW_ROWS, form.rows.data), total=form.rows.data)
+            except GenerationError as exc:
+                flash(str(exc), "error")
+            except SQLAlchemyError as exc:
+                flash(
+                    f"The database rejected the rows: {getattr(exc, 'orig', None) or exc}", "error"
+                )
+
+    options = {c.name: _options(c) for c in info.columns}
+    return render_template(
+        "table.html",
+        table=info,
+        form=form,
+        plans=plans,
+        options=options,
+        strategies=STRATEGIES,
+        column_errors=column_errors,
+        preview=preview,
+        preview_columns=preview_columns,
+        row_count=_count_rows(conn, info.name),
+    )
+
+
+def _count_rows(conn: Connection, table: str) -> int | None:
+    try:
+        with conn.engine.connect() as db:
+            t = reflect(conn.engine, table)
+            return db.execute(select(func.count()).select_from(t)).scalar_one()
+    except SQLAlchemyError:
+        return None
