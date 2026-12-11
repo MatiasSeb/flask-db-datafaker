@@ -1,6 +1,6 @@
 [project]
 name = "flask-db-datafaker"
-version = "0.2.0.dev0"
+version = "0.3.0.dev0"
 description = "Local web tool that connects to your development database and fills its tables with realistic fake data."
 readme = "README.md"
 license = "MIT"
@@ -17,6 +17,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 dependencies = [
+    "faker>=40",
     "flask>=3.1.3",
     "flask-wtf>=1.3.0",
     "sqlalchemy>=2.1",

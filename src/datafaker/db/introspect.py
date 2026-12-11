@@ -2,9 +2,62 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
 
-from sqlalchemy import Engine, inspect
+from sqlalchemy import Engine, inspect, types
+
+
+class Category(StrEnum):
+    """Coarse family of a column type, used to choose how to generate values."""
+
+    INTEGER = "integer"
+    FLOAT = "float"
+    DECIMAL = "decimal"
+    STRING = "string"
+    TEXT = "text"
+    BOOLEAN = "boolean"
+    DATE = "date"
+    DATETIME = "datetime"
+    TIME = "time"
+    UUID = "uuid"
+    JSON = "json"
+    BINARY = "binary"
+    ENUM = "enum"
+    OTHER = "other"
+
+
+def categorize(sa_type: types.TypeEngine) -> Category:
+    # Order matters: Enum subclasses String, Boolean subclasses Integer in some dialects.
+    checks: list[tuple[type, Category]] = [
+        (types.Enum, Category.ENUM),
+        (types.Boolean, Category.BOOLEAN),
+        (types.Uuid, Category.UUID),
+        (types.JSON, Category.JSON),
+        (types.Integer, Category.INTEGER),
+        (types.Float, Category.FLOAT),
+        (types.Numeric, Category.DECIMAL),
+        (types.DateTime, Category.DATETIME),
+        (types.Date, Category.DATE),
+        (types.Time, Category.TIME),
+        (types.Text, Category.TEXT),
+        (types.String, Category.STRING),
+        (types.LargeBinary, Category.BINARY),
+        (types._Binary, Category.BINARY),
+    ]
+    for cls, cat in checks:
+        if isinstance(sa_type, cls):
+            if cat is Category.STRING and getattr(sa_type, "length", None) is None:
+                return Category.TEXT
+            return cat
+    name = type(sa_type).__name__.upper()
+    if "UUID" in name or "UNIQUEIDENTIFIER" in name:
+        return Category.UUID
+    if name in {"INET", "CIDR", "MACADDR", "MACADDR8", "CITEXT"}:
+        return Category.TEXT
+    if "BIT" in name:
+        return Category.BOOLEAN
+    return Category.OTHER
 
 
 @dataclass(frozen=True)
@@ -25,6 +78,19 @@ class ColumnInfo:
     unique: bool
     foreign_key: str | None = None  # "table.column" when the column references another table
     length: int | None = None
+    category: Category = Category.OTHER
+    precision: int | None = None
+    scale: int | None = None
+    enum_values: tuple[str, ...] = ()
+
+    @property
+    def generated_by_db(self) -> bool:
+        """True for auto-incrementing integer primary keys (serial, identity, AUTO_INCREMENT)."""
+        return (
+            self.primary_key
+            and self.category is Category.INTEGER
+            and self.autoincrement in (True, "auto")
+        )
 
 
 @dataclass(frozen=True)
@@ -82,7 +148,18 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
             unique=col["name"] in unique_cols or (len(pk_cols) == 1 and col["name"] in pk_cols),
             foreign_key=fk_by_column.get(col["name"]),
             length=getattr(col["type"], "length", None),
+            category=categorize(col["type"]),
+            precision=getattr(col["type"], "precision", None),
+            scale=getattr(col["type"], "scale", None),
+            enum_values=tuple(getattr(col["type"], "enums", None) or ()),
         )
         for col in insp.get_columns(table)
     ]
+    if len(pk_cols) != 1:
+        # Only a single-column integer PK can be an auto-increment key.
+        columns = [c if not c.primary_key else _replace(c, autoincrement=False) for c in columns]
     return TableInfo(name=table, columns=columns, primary_key=pk_cols, foreign_keys=fks)
+
+
+def _replace(col: ColumnInfo, **changes: object) -> ColumnInfo:
+    return replace(col, **changes)

@@ -2,7 +2,16 @@
 
 A local web tool that connects to your **development** database, reads its tables and fills them with realistic fake data. Built for dashboards and prototypes that need data before the real source (APIs, PLCs, sensors) exists.
 
-> Status: alpha. Connecting and inspecting tables works today; fake data generation and a streaming mode for real-time dashboards are the next milestones. See [Roadmap](#roadmap).
+> Status: alpha. Connect, inspect, preview and insert work today; a streaming mode for real-time dashboards is next. See [Roadmap](#roadmap).
+
+## How it works
+
+1. Pick your engine and connect.
+2. Open a table. datafaker suggests how to fill each column from its type and name: `email` gets emails, `created_at` recent dates, `temperature` or `rpm` a realistic sensor signal, foreign keys reuse ids that already exist, auto-increment keys are left to the database.
+3. Adjust any column (ranges, lists, patterns, % of NULLs, Faker provider), choose the number of rows, a seed and the language of the data.
+4. Preview ten rows, then insert. Rows go in batches inside a single transaction: either all of them are written or none.
+
+Fill parent tables before child tables, so foreign keys have something to point to.
 
 ## Supported databases
 
@@ -76,6 +85,7 @@ src/datafaker/
   db/engines.py   supported engines and safe URL building
   db/introspect.py tables, columns, keys
   db/registry.py  open connections, kept server side
+  generate/       strategies, column heuristics, row generator, batch inserts
   web/            forms and routes
   templates/, static/
 tests/
@@ -85,8 +95,8 @@ tests/
 
 - [x] Modern packaging (uv, pyproject), tests, CI, Docker
 - [x] Connect to the five engines and inspect tables, columns, PK, FK, unique
-- [ ] Fake data generation: SQL type and column-name heuristics with Faker, FK-aware, batch inserts, preview, reproducible seed
-- [ ] Industrial profiles (temperature, RPM, wind speed) and time series
+- [x] Fake data generation: SQL type and column-name heuristics with Faker, FK-aware, batch inserts, preview, reproducible seed
+- [x] Industrial profiles (temperature, RPM, wind speed) and time series
 - [ ] Streaming mode: insert N rows every X seconds for real-time dashboards
 - [ ] CLI `datafaker fill` and release on PyPI and ghcr.io
 

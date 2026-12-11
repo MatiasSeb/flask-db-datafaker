@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from flask_wtf import FlaskForm
-from wtforms import BooleanField, IntegerField, PasswordField, StringField, SubmitField
+from wtforms import (
+    BooleanField,
+    IntegerField,
+    PasswordField,
+    SelectField,
+    StringField,
+    SubmitField,
+)
 from wtforms.validators import DataRequired, Length, NumberRange, Optional, Regexp
 
 # Hostname (RFC 1123 labels), IPv4 or bracket-less IPv6. Docker service names like "db" pass.
@@ -43,3 +50,17 @@ class EmptyForm(FlaskForm):
     """CSRF-only form for plain POST buttons."""
 
     submit = SubmitField("Submit")
+
+
+class GenerateForm(FlaskForm):
+    rows = IntegerField(
+        "Rows", default=100, validators=[DataRequired(), NumberRange(min=1, max=1_000_000)]
+    )
+    seed = IntegerField(
+        "Seed",
+        validators=[Optional(), NumberRange(min=0, max=2**32 - 1)],
+        description="Same seed, same data. Leave empty for random.",
+    )
+    locale = SelectField("Language of fake data", default="en_US")
+    preview = SubmitField("Preview")
+    insert = SubmitField("Insert rows")

@@ -77,3 +77,81 @@ def test_csrf_enforced_by_default(sqlite_db):
 
 def test_cli_refuses_debug_on_public_host():
     assert main(["--host", "0.0.0.0", "--debug"]) == 2
+
+
+def _connect(client, sqlite_db):
+    client.post("/connect/sqlite", data={"path": str(sqlite_db)})
+
+
+def test_table_page_shows_suggestions(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.get("/tables/readings")
+    assert b"Sensor signal (random walk)" in res.data  # temperature / rpm
+    assert b"Existing value from the referenced table" in res.data
+
+
+def test_preview_does_not_write(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.post("/tables/machines", data={"rows": "25", "locale": "es_CL", "preview": "1"})
+    assert res.status_code == 200
+    assert b"Preview" in res.data and b"Nothing has been written yet" in res.data
+    assert b"0 rows today" in res.data
+
+
+def test_insert_then_child_table(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.post("/tables/machines", data={"rows": "30", "locale": "en_US", "insert": "1"})
+    assert res.status_code == 302
+    res = client.get(res.headers["Location"])
+    assert b"Inserted 30 rows into machines" in res.data
+    assert b"30 rows today" in res.data
+
+    res = client.post(
+        "/tables/readings", data={"rows": "200", "locale": "en_US", "seed": "3", "insert": "1"}
+    )
+    assert res.status_code == 302
+
+
+def test_custom_strategy_and_params(client, sqlite_db):
+    _connect(client, sqlite_db)
+    # machines columns: id, name, installed_at
+    data = {
+        "rows": "5",
+        "locale": "en_US",
+        "preview": "1",
+        "c1-strategy": "choice",
+        "c1-values": "press-01,lathe-02",
+        "c2-strategy": "null",
+    }
+    res = client.post("/tables/machines", data=data)
+    assert b"press-01" in res.data or b"lathe-02" in res.data
+
+
+def test_invalid_param_is_shown_next_to_column(client, sqlite_db):
+    _connect(client, sqlite_db)
+    data = {
+        "rows": "5",
+        "locale": "en_US",
+        "preview": "1",
+        "c0-strategy": "sequence",
+        "c0-start": "abc",
+    }
+    res = client.post("/tables/machines", data=data)
+    assert b"Start must be a whole number." in res.data
+    assert b"Nothing has been written yet" not in res.data
+
+
+def test_strategy_not_allowed_for_type(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.post(
+        "/tables/machines",
+        data={"rows": "5", "locale": "en_US", "preview": "1", "c2-strategy": "sequence"},
+    )
+    assert b"does not fit the column type" in res.data
+
+
+def test_child_before_parent_shows_message(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.post("/tables/readings", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    assert res.status_code == 200
+    assert b"Fill that table first" in res.data
