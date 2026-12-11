@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Tables · datafaker{% endblock %}
+{% block content %}
+<h1>Tables</h1>
+{% if tables %}
+  <ul class="table-list">
+    {% for name in tables %}
+      <li><a href="{{ url_for('web.table_detail', name=name) }}">{{ name }}</a></li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <div class="card empty">
+    <p>This database has no tables yet.</p>
+    <p class="muted">Create your schema with your app's migrations, then come back.</p>
+  </div>
+{% endif %}
+{% endblock %}

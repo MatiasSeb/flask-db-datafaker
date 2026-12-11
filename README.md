@@ -1,116 +1,95 @@
-<p align="center">
-  <h1 align="center">Flask Database Data Faker</h3>
+# flask-db-datafaker
 
-  <p align="center">
-     Data faker based on desired fake data for developing ambients.
-    <br/>
-    <br/>
-    <a href="https://github.com/MatiasSeb/flask-db-datafaker"><strong>Explore the docs »</strong></a>
-    <br/>
-    <br/>
-    <a href="https://github.com/MatiasSeb/flask-db-datafaker">View Demo</a>
-    .
-    <a href="https://github.com/MatiasSeb/flask-db-datafaker/issues">Report Bug</a>
-    .
-    <a href="https://github.com/MatiasSeb/flask-db-datafaker/issues">Request Feature</a>
-  </p>
-</p>
+A local web tool that connects to your **development** database, reads its tables and fills them with realistic fake data. Built for dashboards and prototypes that need data before the real source (APIs, PLCs, sensors) exists.
 
-![Downloads](https://img.shields.io/github/downloads/MatiasSeb/flask-db-datafaker/total) ![Contributors](https://img.shields.io/github/contributors/MatiasSeb/flask-db-datafaker?color=dark-green) ![Forks](https://img.shields.io/github/forks/MatiasSeb/flask-db-datafaker?style=social) ![Stargazers](https://img.shields.io/github/stars/MatiasSeb/flask-db-datafaker?style=social) ![Issues](https://img.shields.io/github/issues/MatiasSeb/flask-db-datafaker) ![License](https://img.shields.io/github/license/MatiasSeb/flask-db-datafaker) 
+> Status: alpha. Connecting and inspecting tables works today; fake data generation and a streaming mode for real-time dashboards are the next milestones. See [Roadmap](#roadmap).
 
-## Table Of Contents
+## Supported databases
 
-* [About the Project](#about-the-project)
-* [Built With](#built-with)
-* [Getting Started](#getting-started)
-  * [Prerequisites](#prerequisites)
-  * [Installation](#installation)
-* [Usage](#usage)
-* [Roadmap](#roadmap)
-* [Contributing](#contributing)
-* [License](#license)
-* [Authors](#authors)
-* [Acknowledgements](#acknowledgements)
+| Engine | Driver | Install extra |
+|---|---|---|
+| SQLite | built in | none |
+| PostgreSQL | psycopg 3 | `postgres` |
+| MySQL / MariaDB | PyMySQL | `mysql` |
+| Oracle | python-oracledb (thin mode) | `oracle` |
+| SQL Server | pyodbc + Microsoft ODBC Driver 18 | `mssql` |
 
-## About The Project
+## Quick start
 
-This app was made based on the premise that i was working in a industrial data visualizer, and i didn't have data to lookup to, while working on the development of it, so i decided to create a fakedata motor (so i don't have to integrate faker to every project), where i can connect to multiple databases and fill them with the necessary data.
+With [uv](https://docs.astral.sh/uv/):
 
-Features :
+```sh
+uvx --from "flask-db-datafaker[all] @ git+https://github.com/MatiasSeb/flask-db-datafaker" datafaker
+```
 
-* You can connect to your desired database using the SQLAlchemy db object, so it doesn't have problems connecting to distinct prefix databases (ex: MySQL, and then connecting to a MSSQL db.)
-* It will reflect the actual state of you chosen database and table to fill with the fake data.
-* You can ONLY connect to one database at a time, and the app will start once you chosen the table you want to fill with fake data, and it will stop once you finish or close it.
+Then open http://127.0.0.1:5000, pick your engine and connect.
 
-## Built With
-
-Made with Python Flask, SQLAlchemy (and db prefix connectors), WTForms & JavaScript. Using PipEnv as a environment and package manager.
-
-## Getting Started & Installation
-
-First, you'll need Python installed in your OS or System. After that, you need to have Pip, so you can install pipenv and enter the generated venv.
-After checking this, you can clone the app.
-
-1. Clone the repo in the folder you want to use it, but if you use SQLite i suggest you install or clone it inside your project folder.
+From a clone:
 
 ```sh
 git clone https://github.com/MatiasSeb/flask-db-datafaker.git
+cd flask-db-datafaker
+uv sync --extra postgres      # or --extra mysql, --all-extras, ...
+uv run datafaker
 ```
-2. Install the prerequisites for the app, and run it within the env from pipenv.
+
+With Docker (publish the port on localhost only):
+
 ```sh
-python -m pip install pipenv
-
-python -m pipenv shell
-
-python -m pipenv install
+docker build -t flask-db-datafaker .
+docker run --rm -p 127.0.0.1:5000:5000 flask-db-datafaker
 ```
-3. Then, after installing all packages and having the venv from PipEnv already created and entered (obviously), you can start the app with:
+
+From inside the container, a database on your machine is reachable at `host.docker.internal`.
+
+## Options
+
+```
+datafaker [--host 127.0.0.1] [--port 5000] [--debug]
+```
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `DATAFAKER_SECRET_KEY` | random per run | Session signing key |
+| `DATAFAKER_CONNECT_TIMEOUT` | `5` | Seconds to wait when connecting |
+| `DATAFAKER_DEBUG` | off | Flask debug mode |
+
+## Security model
+
+datafaker is meant to run on your own machine against databases you own. It binds to `127.0.0.1` by default and refuses `--debug` on any other interface. Credentials stay in server memory; the browser only holds an opaque connection id. **Do not expose it on a public network**: anyone who can reach it can make it connect to and write into any database it can reach.
+
+## Development
+
 ```sh
-flask run 
-```
-or
-```sh
-python app.py
+uv sync --all-extras
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
 ```
 
-## Usage
+Project layout:
 
-The app is actually based on the premise that i needed a database datafaker motor to make real-time tests on multiple dashboards with industrial-oriented data, like temperatures, the velocity or the m/s that the wind is hitting a sensor, or RPM that the machines have.
-
-All of this data is supposed to come from a PLC or an industrial tool that gives real-time data streaming to a database, as my use case was it.
-
-The use i want this app to give or be given, is to be used inside development 
+```
+src/datafaker/
+  app.py          Flask app factory
+  __main__.py     `datafaker` command
+  config.py       settings from environment variables
+  db/engines.py   supported engines and safe URL building
+  db/introspect.py tables, columns, keys
+  db/registry.py  open connections, kept server side
+  web/            forms and routes
+  templates/, static/
+tests/
+```
 
 ## Roadmap
 
-See the [open issues](https://github.com/MatiasSeb/flask-db-datafaker/issues) for a list of proposed features (and known issues).
-
-## Contributing
-
-Contributions are what make the open source community such an amazing place to be learn, inspire, and create. Any contributions you make are **greatly appreciated**.
-* If you have suggestions for adding or removing projects, feel free to [open an issue](https://github.com/MatiasSeb/flask-db-datafaker/issues/new) to discuss it, or directly create a pull request after you edit the *README.md* file with necessary changes.
-* Please make sure you check your spelling and grammar.
-* Create individual PR for each suggestion.
-* Please also read through the [Code Of Conduct](https://github.com/MatiasSeb/flask-db-datafaker/blob/main/CODE_OF_CONDUCT.md) before posting your first idea as well.
-
-### Creating A Pull Request
-
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+- [x] Modern packaging (uv, pyproject), tests, CI, Docker
+- [x] Connect to the five engines and inspect tables, columns, PK, FK, unique
+- [ ] Fake data generation: SQL type and column-name heuristics with Faker, FK-aware, batch inserts, preview, reproducible seed
+- [ ] Industrial profiles (temperature, RPM, wind speed) and time series
+- [ ] Streaming mode: insert N rows every X seconds for real-time dashboards
+- [ ] CLI `datafaker fill` and release on PyPI and ghcr.io
 
 ## License
 
-Distributed under the MIT License. See [LICENSE](https://github.com/MatiasSeb/flask-db-datafaker/blob/main/LICENSE.md) for more information.
-
-## Authors
-
-* **Matias Bustos Lagos** - *Software Developer* - [Matias Bustos Lagos](https://github.com/MatiasSeb) - *Project managing and developing.*
-
-## Acknowledgements
-
-* [ShaanCoding](https://github.com/ShaanCoding/) - README Tool
-* [Othneil Drew](https://github.com/othneildrew/Best-README-Template) - Readme template for tool
-* [ImgShields](https://shields.io/) README Shields and Images
+[MIT](LICENSE) © Matias Bustos Lagos

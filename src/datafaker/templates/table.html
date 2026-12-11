@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ table.name }} · datafaker{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('web.tables') }}">← Tables</a></p>
+<h1>{{ table.name }}</h1>
+<p class="muted">{{ table.columns|length }} columns. Fake data generation for this table arrives in the next version.</p>
+<div class="table-wrap">
+<table class="grid">
+  <thead><tr><th>Column</th><th>Type</th><th>Null</th><th>Keys</th><th>Default</th></tr></thead>
+  <tbody>
+  {% for c in table.columns %}
+    <tr>
+      <td><code>{{ c.name }}</code></td>
+      <td>{{ c.type }}</td>
+      <td>{{ 'yes' if c.nullable else 'no' }}</td>
+      <td>
+        {% if c.primary_key %}<span class="tag">PK</span>{% endif %}
+        {% if c.unique and not c.primary_key %}<span class="tag">unique</span>{% endif %}
+        {% if c.foreign_key %}<span class="tag tag-fk">→ {{ c.foreign_key }}</span>{% endif %}
+      </td>
+      <td>{% if c.default %}<code>{{ c.default }}</code>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

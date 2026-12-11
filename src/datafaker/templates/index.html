@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Choose your database engine</h1>
+<p class="muted">datafaker connects to a development database, reads its tables and fills them with fake data. Use it only on databases you own.</p>
+<ul class="engine-grid">
+  {% for spec in engines %}
+    <li><a class="engine-card" href="{{ url_for('web.connect', kind=spec.kind.value) }}">
+      <strong>{{ spec.label }}</strong>
+      <span class="muted">{% if spec.default_port %}port {{ spec.default_port }}{% else %}local file{% endif %}</span>
+    </a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

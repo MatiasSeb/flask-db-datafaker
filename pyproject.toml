@@ -1,0 +1,62 @@
+[project]
+name = "flask-db-datafaker"
+version = "0.2.0.dev0"
+description = "Local web tool that connects to your development database and fills its tables with realistic fake data."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Matias Bustos Lagos" }]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Flask",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "flask>=3.1.3",
+    "flask-wtf>=1.3.0",
+    "sqlalchemy>=2.1",
+]
+
+[project.optional-dependencies]
+mysql = ["pymysql>=1.2.4", "cryptography>=46"]
+postgres = ["psycopg[binary]>=3.3"]
+oracle = ["oracledb>=3"]
+mssql = ["pyodbc>=5.5"]
+all = ["flask-db-datafaker[mysql,postgres,oracle,mssql]"]
+
+[project.scripts]
+datafaker = "datafaker.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/MatiasSeb/flask-db-datafaker"
+Issues = "https://github.com/MatiasSeb/flask-db-datafaker/issues"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/datafaker"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
