@@ -28,3 +28,26 @@ jobs:
           uv run ruff format --check .
       - name: Test
         run: uv run pytest
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: "p@ss:w/rd"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATAFAKER_TEST_PG_URL: postgresql://postgres:p%40ss%3Aw%2Frd@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra postgres
+      - name: Integration tests
+        run: uv run pytest tests/test_postgres.py -v

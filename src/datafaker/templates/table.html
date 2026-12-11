@@ -6,7 +6,7 @@
 <h1>{{ table.name }}</h1>
 <p class="muted">
   {{ table.columns|length }} columns{% if row_count is not none %} · {{ '{:,}'.format(row_count) }} rows today{% endif %}.
-  Pick how each column is filled, preview, then insert.
+  Pick how each column is filled, preview, then {{ 'download' if current_connection.read_only else 'insert or download' }}.
 </p>
 
 <form method="post" id="generate" novalidate>
@@ -73,10 +73,20 @@
     </div>
     <div class="actions">
       {{ form.preview(class="secondary", id="preview-btn") }}
-      {{ form.insert(class="primary") }}
+      {% if not current_connection.read_only %}{{ form.insert(class="primary") }}{% endif %}
     </div>
   </div>
 
+  <div class="card run">
+    <div>
+      <h2 class="card-title">Download instead</h2>
+      <p class="muted">Generate the same rows into a file. The database is only read.</p>
+    </div>
+    <div class="row3">{{ field(form.fmt) }}</div>
+    <div class="actions">{{ form.export(class="secondary") }}</div>
+  </div>
+
+  {% if not current_connection.read_only %}
   <div class="card run">
     <div>
       <h2 class="card-title">Stream live data</h2>
@@ -88,6 +98,7 @@
     </div>
     <div class="actions">{{ form.stream(class="secondary") }}</div>
   </div>
+  {% endif %}
 </form>
 
 {% if preview is not none %}

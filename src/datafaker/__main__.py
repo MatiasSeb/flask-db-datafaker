@@ -14,8 +14,9 @@ import threading
 from sqlalchemy import URL, Engine, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
-from datafaker.db.engines import ENGINES, make_engine
+from datafaker.db.engines import ENGINES, build_sqlite_url, make_engine
 from datafaker.db.introspect import describe_table, list_tables
+from datafaker.generate.export import ExportFormat, TableRequest, export
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import suggest
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
@@ -28,7 +29,7 @@ URL_HELP = (
     "Defaults to the DATAFAKER_URL environment variable, which keeps passwords out of "
     "your shell history."
 )
-COMMANDS = {"serve", "tables", "fill", "stream"}
+COMMANDS = {"serve", "tables", "fill", "stream", "export"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,6 +79,24 @@ def build_parser() -> argparse.ArgumentParser:
         "-i", "--interval", type=float, default=1.0, help="Seconds between ticks (default: 1)."
     )
     stream.add_argument("--ticks", type=int, help="Stop after this many ticks.")
+
+    export = sub.add_parser(
+        "export", help="Write a dataset to a file; the database is opened read-only."
+    )
+    export.add_argument("tables", nargs="*", help="Tables to export (see --all).")
+    export.add_argument("--all", action="store_true", help="Export every table.")
+    export.add_argument("--url", help=URL_HELP)
+    export.add_argument(
+        "-n", "--rows", type=int, default=100, help="Rows per table (default: 100)."
+    )
+    export.add_argument(
+        "-f", "--format", default="csv", choices=[f.value for f in ExportFormat], dest="fmt"
+    )
+    export.add_argument(
+        "-o", "--output", help="Output file (default: name chosen from the tables)."
+    )
+    export.add_argument("--seed", type=int, help="Same seed, same data.")
+    export.add_argument("--locale", default="en_US", choices=sorted(LOCALES))
     return parser
 
 
@@ -96,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_fill(args)
             case "stream":
                 return cmd_stream(args)
+            case "export":
+                return cmd_export(args)
     except (GenerationError, StreamError, LookupError, ValueError) as exc:
         return fail(str(exc).strip("'\""))
     except ModuleNotFoundError as exc:
@@ -138,8 +159,31 @@ def resolve_url(raw: str | None) -> URL:
     return url
 
 
-def connect(raw_url: str | None) -> Engine:
-    return make_engine(resolve_url(raw_url))
+def connect(raw_url: str | None, *, read_only: bool = False) -> Engine:
+    url = resolve_url(raw_url)
+    if read_only and url.get_backend_name() == "sqlite" and url.database:
+        url = build_sqlite_url(url.database, read_only=True)
+    return make_engine(url, read_only=read_only)
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    engine = connect(args.url, read_only=True)
+    names = list_tables(engine) if args.all else args.tables
+    if not names:
+        raise ValueError("Name at least one table, or use --all.")
+    file = export(
+        engine,
+        [TableRequest(n, args.rows) for n in names],
+        ExportFormat(args.fmt),
+        seed=args.seed,
+        locale=args.locale,
+    )
+    out = Path(args.output or file.filename)
+    out.write_bytes(file.content)
+    print(f"Wrote {len(names)} table(s), {args.rows:,} rows each, to {out}.")
+    return 0
 
 
 def cmd_tables(args: argparse.Namespace) -> int:

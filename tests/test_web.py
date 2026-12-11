@@ -195,3 +195,45 @@ def test_disconnect_stops_streams(client, sqlite_db, app):
 def test_stop_unknown_stream_is_404(client, sqlite_db):
     _connect(client, sqlite_db)
     assert client.post("/streams/nope/stop").status_code == 404
+
+
+def test_read_only_connection_hides_writes_and_exports(client, sqlite_db):
+    before = sqlite_db.read_bytes()
+    res = client.post("/connect/sqlite", data={"path": str(sqlite_db), "read_only": "y"})
+    assert res.status_code == 302
+    page = client.get("/tables/machines")
+    assert b"read-only" in page.data
+    assert b"Insert rows" not in page.data and b"Start streaming" not in page.data
+
+    res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    assert b"This connection is read-only" in res.data
+
+    res = client.post(
+        "/tables/machines",
+        data={"rows": "5", "locale": "en_US", "fmt": "json", "export": "1"},
+    )
+    assert res.status_code == 200
+    assert res.headers["Content-Disposition"].startswith("attachment; filename=machines.json")
+    assert sqlite_db.read_bytes() == before
+
+
+def test_export_page(client, sqlite_db):
+    _connect(client, sqlite_db)
+    page = client.get("/export")
+    assert b"machines" in page.data and b"readings" in page.data
+    res = client.post(
+        "/export",
+        data={
+            "table": ["machines", "readings"],
+            "rows-machines": "3",
+            "rows-readings": "12",
+            "fmt": "sqlite",
+            "locale": "es_CL",
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers["Content-Disposition"].endswith("dataset.sqlite")
+    assert res.data.startswith(b"SQLite format 3")
+
+    res = client.post("/export", data={"fmt": "csv", "locale": "en_US"})
+    assert b"Choose at least one table." in res.data

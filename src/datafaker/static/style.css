@@ -73,3 +73,5 @@ select, .field select { padding: 6px 8px; border: 1px solid var(--border); borde
 .spaced { margin-top: calc(var(--space)*2); }
 #streams form { margin: 0; }
 #streams .error { display: block; }
+.tag-ro { border-color: var(--warn); color: var(--warn); }
+.rows-input { width: 12ch; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }

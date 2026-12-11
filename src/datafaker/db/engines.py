@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from sqlalchemy import URL, Engine, create_engine
+from sqlalchemy import URL, Engine, create_engine, event
 
 
 class EngineKind(StrEnum):
@@ -86,15 +86,36 @@ def build_server_url(kind: EngineKind, creds: ServerCredentials) -> URL:
     )
 
 
-def build_sqlite_url(path: str | Path) -> URL:
+def build_sqlite_url(path: str | Path, *, read_only: bool = False) -> URL:
     """Build a URL for an existing SQLite file. Never creates a new file."""
     file = Path(path).expanduser().resolve()
     if not file.is_file():
         raise FileNotFoundError(f"SQLite file not found: {file}")
+    if read_only:
+        # SQLite enforces this itself: any write fails with "attempt to write a readonly database".
+        return URL.create(
+            "sqlite", database=f"file:{file.as_posix()}", query={"mode": "ro", "uri": "true"}
+        )
     return URL.create("sqlite", database=str(file))
 
 
-def make_engine(url: URL, connect_timeout: int = 5) -> Engine:
+# Session statements that make the database itself refuse writes, where the engine has one.
+# Oracle and SQL Server have no session-wide switch; there the app refuses writes instead.
+READ_ONLY_SESSION_SQL = {
+    "postgresql": "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
+    "mysql": "SET SESSION TRANSACTION READ ONLY",
+    "mariadb": "SET SESSION TRANSACTION READ ONLY",
+}
+
+
+def database_enforces_read_only(url: URL) -> bool:
+    backend = url.get_backend_name()
+    return backend in READ_ONLY_SESSION_SQL or (
+        backend == "sqlite" and url.query.get("mode") == "ro"
+    )
+
+
+def make_engine(url: URL, connect_timeout: int = 5, *, read_only: bool = False) -> Engine:
     connect_args: dict[str, object] = {}
     backend = url.get_backend_name()
     if backend in {"mysql", "postgresql"}:
@@ -103,4 +124,25 @@ def make_engine(url: URL, connect_timeout: int = 5) -> Engine:
         connect_args["timeout"] = connect_timeout
     elif backend == "oracle":
         connect_args["tcp_connect_timeout"] = connect_timeout
-    return create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+    engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+    statement = READ_ONLY_SESSION_SQL.get(backend)
+    if read_only and statement:
+
+        @event.listens_for(engine, "connect")
+        def _set_read_only(dbapi_conn, _record) -> None:
+            autocommit = getattr(dbapi_conn, "autocommit", None)
+            if backend == "postgresql" and autocommit is False:
+                dbapi_conn.autocommit = True  # SET SESSION must not be left inside a transaction
+                try:
+                    with dbapi_conn.cursor() as cur:
+                        cur.execute(statement)
+                finally:
+                    dbapi_conn.autocommit = False
+                return
+            cur = dbapi_conn.cursor()
+            try:
+                cur.execute(statement)
+            finally:
+                cur.close()
+
+    return engine

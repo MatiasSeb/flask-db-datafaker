@@ -35,6 +35,10 @@ class ServerConnectionForm(FlaskForm):
     database = StringField("Database", validators=[DataRequired(), Length(max=128)])
     odbc_driver = StringField("ODBC driver", validators=[Optional(), Length(max=128)])
     trust_server_certificate = BooleanField("Trust server certificate", default=True)
+    read_only = BooleanField(
+        "Read-only: only export datasets, never write to this database",
+        description="Use a database user with read-only grants for full safety.",
+    )
     submit = SubmitField("Connect")
 
 
@@ -44,6 +48,7 @@ class SQLiteConnectionForm(FlaskForm):
         validators=[DataRequired(), Length(max=4096)],
         description="Absolute path, or relative to the folder where datafaker was started.",
     )
+    read_only = BooleanField("Read-only: only export datasets, never write to this file")
     submit = SubmitField("Open")
 
 
@@ -71,6 +76,19 @@ class GenerateForm(FlaskForm):
         default=1,
         validators=[Optional(), NumberRange(min=0.1, max=86_400)],
     )
+    fmt = SelectField("Format", default="csv")
     preview = SubmitField("Preview")
     insert = SubmitField("Insert rows")
     stream = SubmitField("Start streaming")
+    export = SubmitField("Download")
+
+
+class ExportForm(FlaskForm):
+    seed = IntegerField(
+        "Seed",
+        validators=[Optional(), NumberRange(min=0, max=2**32 - 1)],
+        description="Same seed, same data. Leave empty for random.",
+    )
+    locale = SelectField("Language of fake data", default="en_US")
+    fmt = SelectField("Format", default="csv")
+    submit = SubmitField("Download dataset")

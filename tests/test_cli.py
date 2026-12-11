@@ -62,3 +62,14 @@ def test_missing_url_and_table(monkeypatch, capsys, sqlite_db):
 )
 def test_default_drivers(raw, driver):
     assert resolve_url(raw).drivername == driver
+
+
+def test_export_command(sqlite_db, tmp_path, capsys):
+    before = sqlite_db.read_bytes()
+    out = tmp_path / "data.zip"
+    url = f"sqlite:///{sqlite_db}"
+    assert main(["export", "--all", "-n", "7", "--url", url, "-o", str(out)]) == 0
+    assert "Wrote 2 table(s), 7 rows each" in capsys.readouterr().out
+    assert out.read_bytes().startswith(b"PK")
+    assert sqlite_db.read_bytes() == before
+    assert main(["export", "--url", url]) == 1

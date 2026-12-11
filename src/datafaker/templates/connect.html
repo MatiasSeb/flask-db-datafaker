@@ -8,6 +8,7 @@
   {{ form.csrf_token }}
   {% if is_sqlite %}
     {{ field(form.path, placeholder="/path/to/app.db", autofocus=true) }}
+    {{ field(form.read_only) }}
   {% else %}
     <div class="row">
       {{ field(form.host, autofocus=true) }}
@@ -22,6 +23,7 @@
       {{ field(form.odbc_driver) }}
       {{ field(form.trust_server_certificate) }}
     {% endif %}
+    {{ field(form.read_only) }}
     {% if spec.kind.value == 'oracle' %}
       <p class="muted">For Oracle, "Database" is the service name (for example FREEPDB1).</p>
     {% endif %}

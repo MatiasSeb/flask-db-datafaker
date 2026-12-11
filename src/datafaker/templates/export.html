@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_field.html" import field %}
+{% block title %}Export · datafaker{% endblock %}
+{% block content %}
+<h1>Export a dataset</h1>
+<p class="muted">Pick tables and how many rows each. datafaker reads the schema and generates the rows into a file, parents before children so foreign keys stay consistent. Nothing is written to the database. Every column uses its suggested plan; to customize one table, use "Download" on its page.</p>
+<form method="post" novalidate>
+  {{ form.csrf_token }}
+  {% if tables %}
+  <div class="table-wrap">
+    <table class="grid">
+      <thead><tr><th>Include</th><th>Table</th><th>Rows</th></tr></thead>
+      <tbody>
+        {% for name in tables %}
+          <tr>
+            <td><input type="checkbox" name="table" value="{{ name }}" id="t-{{ loop.index }}"{% if name in selected %} checked{% endif %}></td>
+            <td><label for="t-{{ loop.index }}"><code>{{ name }}</code></label></td>
+            <td><input name="rows-{{ name }}" value="{{ rows[name] }}" inputmode="numeric" class="rows-input" aria-label="Rows for {{ name }}"></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card run">
+    <div class="row3">
+      {{ field(form.fmt) }}
+      {{ field(form.seed, inputmode="numeric") }}
+      {{ field(form.locale) }}
+    </div>
+    <div class="actions">{{ form.submit(class="primary") }}</div>
+  </div>
+  {% else %}
+    <div class="card empty"><p>This database has no tables yet.</p></div>
+  {% endif %}
+</form>
+{% endblock %}
