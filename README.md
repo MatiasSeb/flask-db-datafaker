@@ -63,10 +63,42 @@ datafaker fill readings -n 100000 --seed 42 --locale es_CL
 datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
 datafaker export --all -n 1000 -f sqlite -o dataset.sqlite   # opens the database read-only
 datafaker sandbox --to sandbox.sqlite -n 500                  # copy schema, fill the copy
+datafaker plan -o plan.toml              # write the plan, edit it, then use --plan
 datafaker serve --port 8000              # web UI (same as plain `datafaker`)
 ```
 
-The CLI uses the suggested plan for every column; use the web UI to customize it.
+### Plan files: choose how each column is filled
+
+By default the CLI uses the suggested plan for every column. To change it, write the plan to a file, edit it, and pass it back with `--plan`:
+
+```sh
+datafaker plan -o plan.toml              # suggested plan of every table (or name some)
+datafaker tables readings --plan plan.toml   # check what will be generated
+datafaker fill readings --plan plan.toml
+datafaker export --plan plan.toml -f sqlite -o dataset.sqlite   # the plan's tables
+```
+
+A plan file only needs what you want to change; every other column keeps the suggestion:
+
+```toml
+locale = "es_CL"
+seed = 42                      # same file, same data
+
+[tables.readings]
+rows = 5000                    # used by fill, export and sandbox unless you pass -n
+
+[tables.readings.columns.temperature]
+strategy = "walk"              # sensor signal
+min = 40
+max = 85
+null_pct = 2                   # 2% of rows get NULL
+
+[tables.readings.columns.status]
+strategy = "choice"
+values = ["running", "idle", "alarm"]
+```
+
+Options given on the command line (`-n`, `--seed`, `--locale`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
 
 ## Supported databases
 
@@ -143,7 +175,8 @@ src/datafaker/
   db/introspect.py tables, columns, keys
   db/registry.py  open connections, kept server side
   db/schema.py    portable copy of table definitions
-  generate/       strategies, heuristics, generator, inserts, streaming, export, sandbox
+  generate/       strategies, heuristics, generator, inserts, streaming, export, sandbox,
+                  plan files
   web/            forms and routes
   templates/, static/
 tests/
@@ -160,7 +193,8 @@ tests/
 - [x] Export mode (CSV, JSON, SQL, SQLite) and read-only connections
 - [x] Disposable local sandbox: copy your schema into a throwaway database and fill that
 - [x] Release on PyPI and ghcr.io
-- [ ] Ideas: per-column settings in the CLI (a plan file), Parquet export, more industrial profiles
+- [x] Per-column settings in the CLI: plan files
+- [ ] Ideas: download a plan from the web UI, Parquet export, more industrial profiles
 
 ## Releasing
 

@@ -1,7 +1,9 @@
 """Command line entry point: ``datafaker`` or ``python -m datafaker``.
 
-``datafaker`` alone (or ``datafaker serve``) starts the web UI. ``tables``, ``fill`` and
-``stream`` do the same work from the terminal, using the suggested plan for every column.
+``datafaker`` alone (or ``datafaker serve``) starts the web UI. ``tables``, ``fill``,
+``stream``, ``export`` and ``sandbox`` do the same work from the terminal, using the
+suggested plan for every column. ``plan`` writes that plan to a TOML file; edit it and pass
+it back with ``--plan`` to choose how each column is filled.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import argparse
 import os
 import sys
 import threading
+from collections.abc import Iterable
 
 from sqlalchemy import URL, Engine, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
@@ -18,7 +21,7 @@ from datafaker.db.engines import ENGINES, build_sqlite_url, make_engine
 from datafaker.db.introspect import describe_table, list_tables
 from datafaker.generate.export import ExportFormat, TableRequest, export
 from datafaker.generate.generator import LOCALES, GenerationError
-from datafaker.generate.heuristics import suggest
+from datafaker.generate.planfile import PlanFile, dump_plan, load_plan, plans_or_suggestions
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.stream import StreamError, StreamJob, run_stream
@@ -30,7 +33,13 @@ URL_HELP = (
     "Defaults to the DATAFAKER_URL environment variable, which keeps passwords out of "
     "your shell history."
 )
-COMMANDS = {"serve", "tables", "fill", "stream", "export", "sandbox"}
+PLAN_HELP = (
+    "TOML plan file with per-column settings (see `datafaker plan`). Columns it does not "
+    "mention keep the suggestion. Its rows, seed and locale apply unless given here."
+)
+DEFAULT_ROWS = 100
+DEFAULT_LOCALE = "en_US"
+COMMANDS = {"serve", "tables", "plan", "fill", "stream", "export", "sandbox"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,21 +65,35 @@ def build_parser() -> argparse.ArgumentParser:
     tables = sub.add_parser("tables", help="List tables, or show the plan for one table.")
     tables.add_argument("table", nargs="?", help="Show how each column of this table is filled.")
     tables.add_argument("--url", help=URL_HELP)
+    tables.add_argument("--plan", help="Show the plan with this plan file applied.")
 
-    def add_generation_args(p: argparse.ArgumentParser) -> None:
-        p.add_argument("table", help="Table to fill.")
+    plan = sub.add_parser(
+        "plan", help="Write the suggested plan of some tables to a TOML file you can edit."
+    )
+    plan.add_argument("tables", nargs="*", help="Tables to include (default: all).")
+    plan.add_argument("--url", help=URL_HELP)
+    plan.add_argument(
+        "-o", "--output", help="File to write (default: print). Existing files are kept."
+    )
+    plan.add_argument("-n", "--rows", type=int, help="Write this row count for every table.")
+
+    def add_common_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--url", help=URL_HELP)
+        p.add_argument("--plan", help=PLAN_HELP)
         p.add_argument("--seed", type=int, help="Same seed, same data.")
         p.add_argument(
             "--locale",
-            default="en_US",
             choices=sorted(LOCALES),
-            help="Language of the fake data (default: en_US).",
+            help=f"Language of the fake data (default: {DEFAULT_LOCALE}).",
         )
+
+    def add_generation_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("table", help="Table to fill.")
+        add_common_args(p)
 
     fill = sub.add_parser("fill", help="Insert rows into a table, then exit.")
     add_generation_args(fill)
-    fill.add_argument("-n", "--rows", type=int, default=100, help="Rows to insert (default: 100).")
+    fill.add_argument("-n", "--rows", type=int, help=f"Rows to insert (default: {DEFAULT_ROWS}).")
     fill.add_argument("--batch-size", type=int, default=1000, help="Rows per INSERT batch.")
 
     stream = sub.add_parser("stream", help="Insert rows every few seconds until Ctrl+C.")
@@ -85,35 +108,33 @@ def build_parser() -> argparse.ArgumentParser:
         "export", help="Write a dataset to a file; the database is opened read-only."
     )
     export.add_argument("tables", nargs="*", help="Tables to export (see --all).")
-    export.add_argument("--all", action="store_true", help="Export every table.")
-    export.add_argument("--url", help=URL_HELP)
     export.add_argument(
-        "-n", "--rows", type=int, default=100, help="Rows per table (default: 100)."
+        "--all", action="store_true", help="Export every table (default: the plan's tables)."
     )
+    add_common_args(export)
+    export.add_argument("-n", "--rows", type=int, help=f"Rows per table (default: {DEFAULT_ROWS}).")
     export.add_argument(
         "-f", "--format", default="csv", choices=[f.value for f in ExportFormat], dest="fmt"
     )
     export.add_argument(
         "-o", "--output", help="Output file (default: name chosen from the tables)."
     )
-    export.add_argument("--seed", type=int, help="Same seed, same data.")
-    export.add_argument("--locale", default="en_US", choices=sorted(LOCALES))
 
     sandbox = sub.add_parser(
         "sandbox",
         help="Copy the schema into a separate database and fill that one; the source is only read.",
     )
     sandbox.add_argument("tables", nargs="*", help="Tables to copy (default: all).")
-    sandbox.add_argument("--url", help=URL_HELP)
+    add_common_args(sandbox)
     sandbox.add_argument(
         "--to",
         required=True,
         help="A new SQLite file path, or the URL of an EMPTY database (e.g. a throwaway "
         "Docker container).",
     )
-    sandbox.add_argument("-n", "--rows", type=int, default=100, help="Rows per table.")
-    sandbox.add_argument("--seed", type=int, help="Same seed, same data.")
-    sandbox.add_argument("--locale", default="en_US", choices=sorted(LOCALES))
+    sandbox.add_argument(
+        "-n", "--rows", type=int, help=f"Rows per table (default: {DEFAULT_ROWS})."
+    )
     return parser
 
 
@@ -128,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
                 return serve(args)
             case "tables":
                 return cmd_tables(args)
+            case "plan":
+                return cmd_plan(args)
             case "fill":
                 return cmd_fill(args)
             case "stream":
@@ -185,34 +208,103 @@ def connect(raw_url: str | None, *, read_only: bool = False) -> Engine:
     return make_engine(url, read_only=read_only)
 
 
+def read_plan(args: argparse.Namespace) -> PlanFile | None:
+    return load_plan(args.plan) if getattr(args, "plan", None) else None
+
+
+def seed_and_locale(args: argparse.Namespace, plan: PlanFile | None) -> tuple[int | None, str]:
+    """Command line first, then the plan file, then the defaults."""
+    seed = args.seed if args.seed is not None else (plan.seed if plan else None)
+    locale = args.locale or (plan.locale if plan else None) or DEFAULT_LOCALE
+    return seed, locale
+
+
+def rows_for(args: argparse.Namespace, plan: PlanFile | None, table: str) -> int:
+    if args.rows is not None:
+        return args.rows
+    return plan.rows_for(table, DEFAULT_ROWS) if plan else DEFAULT_ROWS
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    if args.rows is not None and args.rows < 0:
+        raise ValueError("--rows cannot be negative.")
+    out = Path(args.output).expanduser() if args.output else None
+    if out and out.exists():
+        raise ValueError(f"{out} already exists. Choose a new file name.")
+    engine = connect(args.url, read_only=True)
+    names = args.tables or list_tables(engine)
+    if not names:
+        raise ValueError("The database has no tables.")
+    text = dump_plan([describe_table(engine, n) for n in names], rows=args.rows)
+    if out is None:
+        print(text, end="")
+        return 0
+    out.write_text(text, encoding="utf-8")
+    print(f"Wrote the plan of {len(names)} table(s) to {out}.")
+    print(f"Edit it, then use it with --plan {out}")
+    return 0
+
+
 def cmd_sandbox(args: argparse.Namespace) -> int:
+    plan = read_plan(args)
+    seed, locale = seed_and_locale(args, plan)
+    rows = args.rows if args.rows is not None else DEFAULT_ROWS
     source = connect(args.url, read_only=True)
     target = resolve_url(args.to) if "://" in args.to else new_sqlite_url(args.to)
     result = create_sandbox(
-        source, target, tables=args.tables, rows=args.rows, seed=args.seed, locale=args.locale
+        source,
+        target,
+        tables=args.tables,
+        rows=rows,
+        seed=seed,
+        locale=locale,
+        # An explicit --rows applies to every table, over the plan's row counts.
+        plan=_without_rows(plan) if plan and args.rows is not None else plan,
     )
-    print(f"Sandbox ready with {len(result.tables)} table(s), {args.rows:,} rows each.")
+    print(
+        f"Sandbox ready with {len(result.tables)} table(s), {_rows_summary(result.rows.values())}."
+    )
     print(f"Use it with: DATAFAKER_URL='{result.url.render_as_string(hide_password=True)}'")
     return 0
+
+
+def _rows_summary(counts: Iterable[int]) -> str:
+    counts = list(counts)
+    if len(set(counts)) == 1:
+        return f"{counts[0]:,} rows each"
+    return f"{sum(counts):,} rows in total"
+
+
+def _without_rows(plan: PlanFile) -> PlanFile:
+    from dataclasses import replace
+
+    return replace(plan, tables={n: replace(t, rows=None) for n, t in plan.tables.items()})
 
 
 def cmd_export(args: argparse.Namespace) -> int:
     from pathlib import Path
 
+    plan = read_plan(args)
+    seed, locale = seed_and_locale(args, plan)
     engine = connect(args.url, read_only=True)
     names = list_tables(engine) if args.all else args.tables
+    if not names and plan:
+        names = list(plan.tables)
     if not names:
-        raise ValueError("Name at least one table, or use --all.")
-    file = export(
-        engine,
-        [TableRequest(n, args.rows) for n in names],
-        ExportFormat(args.fmt),
-        seed=args.seed,
-        locale=args.locale,
-    )
+        raise ValueError("Name at least one table, use --all, or give a --plan with tables.")
+    requests = [
+        TableRequest(
+            n, rows_for(args, plan, n), plans_or_suggestions(plan, describe_table(engine, n))
+        )
+        for n in names
+    ]
+    file = export(engine, requests, ExportFormat(args.fmt), seed=seed, locale=locale)
     out = Path(args.output or file.filename)
     out.write_bytes(file.content)
-    print(f"Wrote {len(names)} table(s), {args.rows:,} rows each, to {out}.")
+    summary = _rows_summary(r.rows for r in requests)
+    print(f"Wrote {len(names)} table(s), {summary}, to {out}.")
     return 0
 
 
@@ -224,22 +316,27 @@ def cmd_tables(args: argparse.Namespace) -> int:
         return 0
     info = describe_table(engine, args.table)
     width = max(len(c.name) for c in info.columns)
-    for col in info.columns:
-        plan = suggest(col)
+    for plan in plans_or_suggestions(read_plan(args), info):
+        col = plan.column
         detail = ", ".join(f"{k}={v}" for k, v in plan.params.items())
+        if plan.null_pct:
+            detail = f"{detail}, {plan.null_pct}% NULL" if detail else f"{plan.null_pct}% NULL"
         suffix = f" ({detail})" if detail else ""
         print(f"{col.name:<{width}}  {col.type:<20}  {plan.strategy}{suffix}")
     return 0
 
 
 def cmd_fill(args: argparse.Namespace) -> int:
-    if not 1 <= args.rows <= MAX_ROWS:
-        raise ValueError(f"--rows must be between 1 and {MAX_ROWS:,}.")
+    plan = read_plan(args)
+    seed, locale = seed_and_locale(args, plan)
+    rows = rows_for(args, plan, args.table)
+    if not 1 <= rows <= MAX_ROWS:
+        raise ValueError(f"Rows must be between 1 and {MAX_ROWS:,}.")
     engine = connect(args.url)
     info = describe_table(engine, args.table)
-    plans = [suggest(c) for c in info.columns]
-    generator = build_generator(engine, info, plans, seed=args.seed, locale=args.locale)
-    result = insert_rows(engine, info, generator, args.rows, batch_size=args.batch_size)
+    plans = plans_or_suggestions(plan, info)
+    generator = build_generator(engine, info, plans, seed=seed, locale=locale)
+    result = insert_rows(engine, info, generator, rows, batch_size=args.batch_size)
     print(f"Inserted {result.inserted:,} rows into {result.table}.")
     return 0
 
@@ -249,10 +346,12 @@ def cmd_stream(args: argparse.Namespace) -> int:
 
     if args.interval < 0.1:
         raise ValueError("--interval must be at least 0.1 seconds.")
+    plan = read_plan(args)
+    seed, locale = seed_and_locale(args, plan)
     engine = connect(args.url)
     info = describe_table(engine, args.table)
-    plans = [suggest(c) for c in info.columns]
-    generator = build_generator(engine, info, plans, seed=args.seed, locale=args.locale)
+    plans = plans_or_suggestions(plan, info)
+    generator = build_generator(engine, info, plans, seed=seed, locale=locale)
     job = StreamJob(
         id="cli",
         connection_id="cli",

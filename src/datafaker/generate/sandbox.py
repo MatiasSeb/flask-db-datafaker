@@ -17,7 +17,7 @@ from datafaker.db.introspect import describe_table, list_tables
 from datafaker.db.schema import clone_schema
 from datafaker.generate.export import order_by_dependencies
 from datafaker.generate.generator import GenerationError
-from datafaker.generate.heuristics import suggest
+from datafaker.generate.planfile import PlanFile, plans_or_suggestions
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 
 
@@ -46,7 +46,9 @@ def create_sandbox(
     rows: int = 100,
     seed: int | None = None,
     locale: str = "en_US",
+    plan: PlanFile | None = None,
 ) -> SandboxResult:
+    """``rows`` per table, unless ``plan`` sets another number for a table."""
     if not 0 <= rows <= MAX_ROWS:
         raise GenerationError(f"Rows must be between 0 and {MAX_ROWS:,}.")
     if target_url.render_as_string() == source.url.render_as_string():
@@ -55,6 +57,16 @@ def create_sandbox(
     if not names:
         raise GenerationError("The source database has no tables to copy.")
     ordered = order_by_dependencies(source, names)
+    per_table = {name: plan.rows_for(name, rows) if plan else rows for name in ordered}
+    too_many = [name for name, n in per_table.items() if n > MAX_ROWS]
+    if too_many:
+        raise GenerationError(
+            f"Rows must be at most {MAX_ROWS:,} per table: {', '.join(too_many)}."
+        )
+    # Plans come from the source, whose column types are richer than the copy's. They are
+    # built before the copy exists, so a mistake in a plan file leaves nothing behind.
+    infos = {name: describe_table(source, name) for name in ordered}
+    plans = {name: plans_or_suggestions(plan, info) for name, info in infos.items()}
 
     target = make_engine(target_url)
     try:
@@ -64,20 +76,20 @@ def create_sandbox(
             raise GenerationError(str(exc)) from None
         counts: dict[str, int] = {}
         for i, name in enumerate(ordered):
-            if rows == 0:
+            if per_table[name] == 0:
                 counts[name] = 0
                 continue
-            # Plans come from the source, whose column types are richer than the copy's.
-            info = describe_table(source, name)
-            plans = [suggest(c) for c in info.columns]
+            info = infos[name]
             gen = build_generator(
                 target,
                 info,
-                plans,
+                plans[name],
                 seed=None if seed is None else seed + i,
                 locale=locale,
             )
-            counts[name] = insert_rows(target, info, gen, rows, table=md.tables[name]).inserted
+            counts[name] = insert_rows(
+                target, info, gen, per_table[name], table=md.tables[name]
+            ).inserted
     finally:
         target.dispose()
     return SandboxResult(url=target_url, tables=ordered, rows=counts)
