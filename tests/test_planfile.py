@@ -59,8 +59,20 @@ def test_override_one_column(readings):
     temp = by_name(plan.plans_for(readings))["temperature"]
     assert temp.strategy == "walk"
     assert temp.params["min"] == 40.0 and temp.params["max"] == 85.0
-    assert temp.params["step"] == 1.0  # strategy default for what the file leaves out
+    assert temp.params["step"] == 0.8  # same strategy: the rest keeps the suggestion
     assert temp.null_pct == 5
+
+
+def test_other_strategy_takes_its_defaults(readings):
+    plan = parse_plan(
+        {
+            "tables": {
+                "readings": {"columns": {"temperature": {"strategy": "float_range", "max": 9}}}
+            }
+        }
+    )
+    temp = by_name(plan.plans_for(readings))["temperature"]
+    assert temp.params == {"min": 0.0, "max": 9.0, "decimals": 2}
 
 
 def test_same_strategy_keeps_suggested_params(readings):
