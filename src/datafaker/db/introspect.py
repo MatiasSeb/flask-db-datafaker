@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from sqlalchemy import Engine, inspect, types
+from sqlalchemy.engine.reflection import Inspector
 
 
 class Category(StrEnum):
@@ -82,6 +84,7 @@ class ColumnInfo:
     precision: int | None = None
     scale: int | None = None
     enum_values: tuple[str, ...] = ()
+    json_text: bool = False  # text that must hold valid JSON, e.g. a MariaDB JSON column
 
     @property
     def generated_by_db(self) -> bool:
@@ -155,10 +158,30 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
         )
         for col in insp.get_columns(table)
     ]
+    json_text = _json_checked_columns(insp, table) if engine.dialect.name == "mysql" else set()
+    if json_text:
+        # MariaDB stores JSON as LONGTEXT with CHECK (json_valid(col)): it reflects as text.
+        columns = [
+            _replace(c, json_text=True)
+            if c.name in json_text and c.category in {Category.TEXT, Category.STRING}
+            else c
+            for c in columns
+        ]
     if len(pk_cols) != 1:
         # Only a single-column integer PK can be an auto-increment key.
         columns = [c if not c.primary_key else _replace(c, autoincrement=False) for c in columns]
     return TableInfo(name=table, columns=columns, primary_key=pk_cols, foreign_keys=fks)
+
+
+_JSON_VALID = re.compile(r"json_valid\(\s*`?([^`)\s]+)`?\s*\)", re.IGNORECASE)
+
+
+def _json_checked_columns(insp: Inspector, table: str) -> set[str]:
+    try:
+        checks = insp.get_check_constraints(table)
+    except NotImplementedError:
+        return set()
+    return {m.group(1) for ck in checks for m in _JSON_VALID.finditer(ck.get("sqltext") or "")}
 
 
 def _replace(col: ColumnInfo, **changes: object) -> ColumnInfo:

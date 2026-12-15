@@ -103,6 +103,7 @@ def test_introspection_sees_mysql_types(my):
     assert devices["mode"].enum_values == ("auto", "manual")
     assert devices["price"].category is Category.DECIMAL
     assert suggest(devices["uuid"]).strategy == "uuid"
+    assert suggest(devices["meta"]).strategy == "json"  # JSON on MySQL, checked text on MariaDB
 
 
 def test_fill_chain_with_mysql_types(my):

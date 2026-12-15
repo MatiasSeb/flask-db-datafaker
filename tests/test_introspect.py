@@ -32,3 +32,17 @@ def test_describe_unknown_table(sqlite_db):
     engine = make_engine(build_sqlite_url(sqlite_db))
     with pytest.raises(LookupError):
         describe_table(engine, "nope")
+
+
+def test_json_valid_checks_mark_json_text_columns():
+    from datafaker.db.introspect import _json_checked_columns
+
+    class FakeInspector:
+        def get_check_constraints(self, table):
+            return [
+                {"name": "meta", "sqltext": "json_valid(`meta`)"},
+                {"name": "c2", "sqltext": "JSON_VALID( `extra_data` ) and 1"},
+                {"name": "c3", "sqltext": "price > 0"},
+            ]
+
+    assert _json_checked_columns(FakeInspector(), "t") == {"meta", "extra_data"}
