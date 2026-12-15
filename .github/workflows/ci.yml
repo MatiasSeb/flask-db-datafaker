@@ -21,7 +21,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - name: Install
-        run: uv sync --locked --extra postgres
+        run: uv sync --locked --extra postgres --extra parquet
       - name: Lint
         run: |
           uv run ruff check .

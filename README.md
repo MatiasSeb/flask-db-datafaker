@@ -27,6 +27,7 @@ Exports are available on every connection: **Download** on a table page (with yo
 | JSON | `{"table": [rows...]}` |
 | SQL | `INSERT` script for your engine, in foreign key order, that also moves auto-increment counters |
 | SQLite | a ready to use `.sqlite` file with the tables, keys and rows |
+| Parquet | one typed `.parquet` file, or a zip with one per table; needs the extra: `pip install "flask-db-datafaker[parquet]"` |
 
 Foreign keys whose parent table is in the same export point to rows of the export, so the dataset is self-contained; the others point to rows that already exist in your database.
 
@@ -192,7 +193,7 @@ tests/
 - [x] Industrial profiles (temperature, RPM, wind speed) and time series
 - [x] Streaming mode: insert N rows every X seconds for real-time dashboards
 - [x] CLI: `datafaker tables`, `fill`, `stream`
-- [x] Export mode (CSV, JSON, SQL, SQLite) and read-only connections
+- [x] Export mode (CSV, JSON, SQL, SQLite, Parquet) and read-only connections
 - [x] Disposable local sandbox: copy your schema into a throwaway database and fill that
 - [x] Release on PyPI and ghcr.io
 - [x] Per-column settings in the CLI: plan files

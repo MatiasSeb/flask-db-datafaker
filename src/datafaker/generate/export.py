@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import importlib.util
 import io
 import json
 import tempfile
@@ -25,7 +26,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, insert
 from sqlalchemy.engine import Dialect
 
-from datafaker.db.introspect import TableInfo, describe_table
+from datafaker.db.introspect import Category, TableInfo, describe_table
 from datafaker.db.schema import portable_metadata
 from datafaker.generate.generator import GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
@@ -39,6 +40,7 @@ class ExportFormat(StrEnum):
     JSON = "json"
     SQL = "sql"
     SQLITE = "sqlite"
+    PARQUET = "parquet"
 
 
 FORMAT_LABELS = {
@@ -46,7 +48,23 @@ FORMAT_LABELS = {
     ExportFormat.JSON: "JSON",
     ExportFormat.SQL: "SQL script (INSERT statements)",
     ExportFormat.SQLITE: "SQLite database file",
+    ExportFormat.PARQUET: "Parquet (zipped when several tables)",
 }
+
+PARQUET_HINT = 'Parquet needs pyarrow: pip install "flask-db-datafaker[parquet]".'
+
+
+def parquet_available() -> bool:
+    return importlib.util.find_spec("pyarrow") is not None
+
+
+def format_choices() -> list[tuple[str, str]]:
+    """Formats to offer: Parquet only when its optional dependency is installed."""
+    return [
+        (f.value, label)
+        for f, label in FORMAT_LABELS.items()
+        if f is not ExportFormat.PARQUET or parquet_available()
+    ]
 
 
 @dataclass
@@ -250,6 +268,74 @@ def write_sql(tables: Sequence[TableData], dialect: Dialect) -> bytes:
     return "\n".join(lines).encode()
 
 
+def _arrow_type(pa: Any, table: TableData, name: str) -> Any:
+    col = next((c for c in table.info.columns if c.name == name), None)
+    cat = col.category if col else Category.OTHER
+    match cat:
+        case Category.INTEGER:
+            return pa.int64()
+        case Category.FLOAT:
+            return pa.float64()
+        case Category.DECIMAL:
+            precision = min(col.precision if col and col.precision else 38, 38)
+            scale = min(col.scale if col and col.scale is not None else 2, precision)
+            return pa.decimal128(max(precision, 1), scale)
+        case Category.BOOLEAN:
+            return pa.bool_()
+        case Category.DATE:
+            return pa.date32()
+        case Category.DATETIME:
+            return pa.timestamp("us")
+        case Category.TIME:
+            return pa.time64("us")
+        case Category.BINARY:
+            return pa.binary()
+    return pa.string()
+
+
+def _parquet_bytes(table: TableData) -> bytes:
+    """One table as a Parquet file. Types follow the column; anything else becomes text."""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise GenerationError(PARQUET_HINT) from None
+
+    arrays, fields = [], []
+    for name in table.columns:
+        values = [row[name] for row in table.rows]
+        typ = _arrow_type(pa, table, name)
+        if typ == pa.string():
+            values = [None if v is None else _text(v) for v in values]
+        try:
+            array = pa.array(values, type=typ)
+        except (pa.ArrowException, TypeError, ValueError, OverflowError):
+            typ = pa.string()
+            array = pa.array([None if v is None else _text(v) for v in values], type=typ)
+        arrays.append(array)
+        fields.append(pa.field(name, typ))
+    buf = io.BytesIO()
+    pq.write_table(pa.Table.from_arrays(arrays, schema=pa.schema(fields)), buf)
+    return buf.getvalue()
+
+
+def _text(value: Any) -> str:
+    value = _plain(value)
+    return (
+        json.dumps(value, ensure_ascii=False, default=str)
+        if isinstance(value, dict | list)
+        else str(value)
+    )
+
+
+def write_parquet_zip(tables: Sequence[TableData]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for t in tables:
+            zf.writestr(f"{t.info.name}.parquet", _parquet_bytes(t))
+    return buf.getvalue()
+
+
 def write_sqlite(tables: Sequence[TableData], source: Engine) -> bytes:
     """Recreate the exported tables (generic types, keys) in a new SQLite file."""
     md = portable_metadata(source, [t.info.name for t in tables])
@@ -276,6 +362,8 @@ def export(
     seed: int | None = None,
     locale: str = "en_US",
 ) -> ExportFile:
+    if fmt is ExportFormat.PARQUET and not parquet_available():
+        raise GenerationError(PARQUET_HINT)
     tables = generate_dataset(engine, requests, seed=seed, locale=locale)
     stem = tables[0].info.name if len(tables) == 1 else "dataset"
     match fmt:
@@ -287,6 +375,12 @@ def export(
             return ExportFile(f"{stem}.json", "application/json", write_json(tables))
         case ExportFormat.SQL:
             return ExportFile(f"{stem}.sql", "application/sql", write_sql(tables, engine.dialect))
+        case ExportFormat.PARQUET if len(tables) == 1:
+            return ExportFile(
+                f"{stem}.parquet", "application/vnd.apache.parquet", _parquet_bytes(tables[0])
+            )
+        case ExportFormat.PARQUET:
+            return ExportFile(f"{stem}.zip", "application/zip", write_parquet_zip(tables))
         case ExportFormat.SQLITE:
             return ExportFile(
                 f"{stem}.sqlite", "application/vnd.sqlite3", write_sqlite(tables, engine)

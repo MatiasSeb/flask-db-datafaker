@@ -34,10 +34,10 @@ from datafaker.db.engines import (
 from datafaker.db.introspect import ColumnInfo, TableInfo, describe_table, list_tables
 from datafaker.db.registry import Connection, ConnectionRegistry
 from datafaker.generate.export import (
-    FORMAT_LABELS,
     ExportFile,
     ExportFormat,
     TableRequest,
+    format_choices,
 )
 from datafaker.generate.export import (
     export as export_dataset,
@@ -251,7 +251,7 @@ def table_detail(name: str):
 
     form = GenerateForm()
     form.locale.choices = list(LOCALES.items())
-    form.fmt.choices = [(f.value, label) for f, label in FORMAT_LABELS.items()]
+    form.fmt.choices = format_choices()
     plans = [suggest(c) for c in info.columns]
     column_errors: dict[str, str] = {}
     preview: list[dict] | None = None
@@ -393,7 +393,7 @@ def export_page():
     conn = _require_connection()
     form = ExportForm()
     form.locale.choices = list(LOCALES.items())
-    form.fmt.choices = [(f.value, label) for f, label in FORMAT_LABELS.items()]
+    form.fmt.choices = format_choices()
     names = list_tables(conn.engine)
     selected = set(request.form.getlist("table")) if form.is_submitted() else set()
     rows: dict[str, str] = {n: request.form.get(f"rows-{n}", "100") for n in names}
