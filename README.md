@@ -160,7 +160,7 @@ datafaker is meant to run on your own machine against databases you own. It bind
 
 ```sh
 uv sync --all-extras
-uv run pytest            # PostgreSQL tests run when DATAFAKER_TEST_PG_URL is set
+uv run pytest            # PostgreSQL / MySQL tests run when DATAFAKER_TEST_PG_URL / DATAFAKER_TEST_MYSQL_URL is set
 uv run ruff check . && uv run ruff format --check .
 ```
 

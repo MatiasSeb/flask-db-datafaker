@@ -52,6 +52,44 @@ jobs:
       - name: Integration tests
         run: uv run pytest tests/test_postgres.py -v
 
+  mysql:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mysql
+            image: mysql:8.4
+            health: mysqladmin ping -h 127.0.0.1
+          - name: mariadb
+            image: mariadb:11.8
+            health: healthcheck.sh --connect --innodb_initialized
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: "p@ss:w/rd"
+          MARIADB_ROOT_PASSWORD: "p@ss:w/rd"
+          MYSQL_DATABASE: datafaker
+          MARIADB_DATABASE: datafaker
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "${{ matrix.health }}" --health-interval 5s --health-timeout 5s
+          --health-retries 20
+    env:
+      DATAFAKER_TEST_MYSQL_URL: mysql://root:p%40ss%3Aw%2Frd@127.0.0.1:3306/datafaker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra mysql
+      - name: Integration tests
+        run: uv run pytest tests/test_mysql.py -v
+
   docker:
     runs-on: ubuntu-latest
     steps:
