@@ -198,7 +198,7 @@ tests/
 - [x] Release on PyPI and ghcr.io
 - [x] Per-column settings in the CLI: plan files
 - [x] Download and load plan files in the web UI
-- [ ] Ideas: Parquet export, more industrial profiles
+- [ ] Ideas: more industrial profiles
 
 ## Releasing
 
