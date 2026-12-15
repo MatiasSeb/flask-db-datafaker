@@ -9,12 +9,15 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from datafaker.db.engines import build_sqlite_url, make_engine
+from datafaker.generate import export as export_module
 from datafaker.generate.export import (
     ExportFormat,
     TableRequest,
     export,
+    format_choices,
     generate_dataset,
     order_by_dependencies,
+    parquet_available,
     sql_literal,
 )
 from datafaker.generate.generator import GenerationError
@@ -47,7 +50,16 @@ def test_child_alone_from_empty_db_is_explained(ro_engine):
         generate_dataset(ro_engine, [TableRequest("readings", 5)])
 
 
-@pytest.mark.parametrize("fmt", list(ExportFormat))
+needs_pyarrow = pytest.mark.skipif(not parquet_available(), reason="pyarrow is not installed")
+
+
+@pytest.mark.parametrize(
+    "fmt",
+    [
+        pytest.param(f, marks=needs_pyarrow) if f is ExportFormat.PARQUET else f
+        for f in ExportFormat
+    ],
+)
 def test_export_never_writes(sqlite_db, ro_engine, fmt):
     before = snapshot(sqlite_db)
     file = export(
@@ -111,3 +123,43 @@ def test_sql_literal_escaping():
     assert sql_literal(True, pg) == "TRUE"
     assert sql_literal(b"\x01", pg) == "'\\x01'"
     assert sql_literal({"a": 1}, pg) == "'{\"a\": 1}'"
+
+
+@needs_pyarrow
+def test_parquet_single_table_keeps_types(ro_engine):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    file = export(ro_engine, [TableRequest("machines", 3)], ExportFormat.PARQUET, seed=4)
+    assert file.filename == "machines.parquet"
+    table = pq.read_table(io.BytesIO(file.content))
+    assert table.num_rows == 3
+    assert table.schema.field("id").type == pa.int64()
+    assert table.schema.field("name").type == pa.string()
+    assert table.schema.field("installed_at").type == pa.timestamp("us")
+    assert table.column("id").to_pylist() == [1, 2, 3]
+
+
+@needs_pyarrow
+def test_parquet_zip_for_several_tables(ro_engine):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    file = export(
+        ro_engine, [TableRequest("machines", 2), TableRequest("readings", 5)], "parquet", seed=5
+    )
+    assert file.filename == "dataset.zip"
+    with zipfile.ZipFile(io.BytesIO(file.content)) as zf:
+        assert sorted(zf.namelist()) == ["machines.parquet", "readings.parquet"]
+        readings = pq.read_table(io.BytesIO(zf.read("readings.parquet")))
+    assert readings.num_rows == 5
+    assert readings.schema.field("temperature").type == pa.float64()
+    machine_ids = set(readings.column("machine_id").to_pylist())
+    assert machine_ids <= {1, 2}
+
+
+def test_parquet_without_pyarrow_explains_the_extra(ro_engine, monkeypatch):
+    monkeypatch.setattr(export_module, "parquet_available", lambda: False)
+    with pytest.raises(GenerationError, match=r"flask-db-datafaker\[parquet\]"):
+        export(ro_engine, [TableRequest("machines", 2)], ExportFormat.PARQUET)
+    assert "parquet" not in [value for value, _ in format_choices()]

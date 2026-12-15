@@ -28,6 +28,7 @@ mysql = ["pymysql>=1.2.4", "cryptography>=46"]
 postgres = ["psycopg[binary]>=3.3"]
 oracle = ["oracledb>=3"]
 mssql = ["pyodbc>=5.5"]
+parquet = ["pyarrow>=18"]
 all = ["flask-db-datafaker[mysql,postgres,oracle,mssql]"]
 
 [project.scripts]
