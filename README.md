@@ -98,6 +98,8 @@ strategy = "choice"
 values = ["running", "idle", "alarm"]
 ```
 
+In the web UI, **Plan file** on a table page downloads the settings you chose there (columns, rows, seed, language) as such a file, and loads one back.
+
 Options given on the command line (`-n`, `--seed`, `--locale`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
 
 ## Supported databases
@@ -194,7 +196,8 @@ tests/
 - [x] Disposable local sandbox: copy your schema into a throwaway database and fill that
 - [x] Release on PyPI and ghcr.io
 - [x] Per-column settings in the CLI: plan files
-- [ ] Ideas: download a plan from the web UI, Parquet export, more industrial profiles
+- [x] Download and load plan files in the web UI
+- [ ] Ideas: Parquet export, more industrial profiles
 
 ## Releasing
 

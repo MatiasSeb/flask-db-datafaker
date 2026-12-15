@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Web UI: **Plan file** on a table page downloads the column settings, rows, seed and language as a plan file, and loads one back.
 - Plan files: `datafaker plan` writes the suggested plan of some tables to a TOML file; edit it and pass it to `fill`, `stream`, `export`, `sandbox` or `tables` with `--plan` to choose each column's strategy, settings and % of NULLs, plus rows per table, seed and locale.
 - `export --plan` without table names exports the tables in the plan; `export` and `sandbox` summaries give the total when tables get different row counts.
 - Issue forms, pull request template, security policy, contributing guide and code of conduct.

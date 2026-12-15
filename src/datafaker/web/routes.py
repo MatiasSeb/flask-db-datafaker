@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 from flask import (
     Blueprint,
@@ -43,6 +44,7 @@ from datafaker.generate.export import (
 )
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
+from datafaker.generate.planfile import PlanFileError, dump_plans, loads_plan
 from datafaker.generate.runner import build_generator, insert_rows, reflect
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, strategies_for
@@ -255,10 +257,14 @@ def table_detail(name: str):
     preview: list[dict] | None = None
     preview_columns: list[str] = []
 
-    if form.is_submitted():
+    if form.is_submitted() and form.load_plan.data:
+        plans = _load_plan_file(form, info, plans)
+    elif form.is_submitted():
         plans, column_errors = _plans_from_form(info)
         if form.validate() and not column_errors:
             try:
+                if form.download_plan.data:
+                    return _download_plan(info, plans, form)
                 if form.export.data:
                     file = export_dataset(
                         conn.engine,
@@ -314,6 +320,48 @@ def table_detail(name: str):
         preview_columns=preview_columns,
         row_count=_count_rows(conn, info.name),
     )
+
+
+MAX_PLAN_BYTES = 256 * 1024
+
+
+def _load_plan_file(
+    form: GenerateForm, info: TableInfo, plans: list[ColumnPlan]
+) -> list[ColumnPlan]:
+    """Settings of an uploaded plan file; on any problem, flash it and keep ``plans``."""
+    upload = request.files.get(form.plan_file.name)
+    if upload is None or not upload.filename:
+        flash("Choose a plan file to load.", "error")
+        return plans
+    content = upload.read(MAX_PLAN_BYTES + 1)
+    if len(content) > MAX_PLAN_BYTES:
+        flash("That file is too big for a plan file.", "error")
+        return plans
+    source = Path(upload.filename).name
+    try:
+        plan = loads_plan(content, source=source)
+        loaded = plan.plans_for(info)
+    except PlanFileError as exc:
+        flash(str(exc), "error")
+        return plans
+    if info.name not in plan.tables:
+        flash(f"{source} has no settings for {info.name}, so the suggestions stay.", "error")
+        return plans
+    rows = plan.tables[info.name].rows
+    if rows:
+        form.rows.data = rows
+    if plan.seed is not None:
+        form.seed.data = plan.seed
+    if plan.locale:
+        form.locale.data = plan.locale
+    flash(f"Loaded the settings for {info.name} from {source}. Preview, then insert.", "success")
+    return loaded
+
+
+def _download_plan(info: TableInfo, plans: list[ColumnPlan], form: GenerateForm):
+    text = dump_plans([(info, plans, form.rows.data)], seed=form.seed.data, locale=form.locale.data)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in info.name) or "table"
+    return _download(ExportFile(f"{safe}.plan.toml", "application/toml", text.encode()))
 
 
 def _count_rows(conn: Connection, table: str) -> int | None:
