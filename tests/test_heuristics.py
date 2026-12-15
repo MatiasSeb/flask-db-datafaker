@@ -98,3 +98,21 @@ def test_postgres_network_types_are_text():
 
     assert categorize(postgresql.INET()) is Category.TEXT
     assert suggest(col("ip", Category.TEXT)).params["provider"] == "ipv4"
+
+
+def test_json_text_column_gets_json():
+    from datafaker.db.introspect import Category, ColumnInfo
+    from datafaker.generate.heuristics import suggest
+
+    col = ColumnInfo(
+        name="meta",
+        type="LONGTEXT",
+        nullable=True,
+        default=None,
+        primary_key=False,
+        autoincrement=False,
+        unique=False,
+        category=Category.TEXT,
+        json_text=True,
+    )
+    assert suggest(col).strategy == "json"

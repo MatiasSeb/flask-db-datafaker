@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from sqlalchemy import Engine, inspect, types
+from sqlalchemy import Engine, inspect, text, types
+from sqlalchemy.engine.reflection import Inspector
 
 
 class Category(StrEnum):
@@ -82,6 +85,7 @@ class ColumnInfo:
     precision: int | None = None
     scale: int | None = None
     enum_values: tuple[str, ...] = ()
+    json_text: bool = False  # text that must hold valid JSON, e.g. a MariaDB JSON column
 
     @property
     def generated_by_db(self) -> bool:
@@ -155,10 +159,48 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
         )
         for col in insp.get_columns(table)
     ]
+    json_text = (
+        _json_valid_columns(_check_clauses(engine, insp, table))
+        if engine.dialect.name in {"mysql", "mariadb"}
+        else set()
+    )
+    if json_text:
+        # MariaDB stores JSON as LONGTEXT with CHECK (json_valid(col)): it reflects as text.
+        columns = [
+            _replace(c, json_text=True)
+            if c.name in json_text and c.category in {Category.TEXT, Category.STRING}
+            else c
+            for c in columns
+        ]
     if len(pk_cols) != 1:
         # Only a single-column integer PK can be an auto-increment key.
         columns = [c if not c.primary_key else _replace(c, autoincrement=False) for c in columns]
     return TableInfo(name=table, columns=columns, primary_key=pk_cols, foreign_keys=fks)
+
+
+_JSON_VALID = re.compile(r"json_valid\(\s*`?([^`)\s]+)`?\s*\)", re.IGNORECASE)
+
+
+def _check_clauses(engine: Engine, insp: Inspector, table: str) -> list[str]:
+    """SQL text of the table's CHECK constraints, including MariaDB's column checks."""
+    try:
+        clauses = [ck.get("sqltext") or "" for ck in insp.get_check_constraints(table)]
+    except NotImplementedError:
+        clauses = []
+    if getattr(engine.dialect, "is_mariadb", False):
+        # SHOW CREATE TABLE puts a JSON column's CHECK on the column's own line, where
+        # SQLAlchemy's reflection does not look; information_schema lists every check.
+        query = text(
+            "SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS"
+            " WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = :table"
+        )
+        with engine.connect() as conn:
+            clauses += [row[0] or "" for row in conn.execute(query, {"table": table})]
+    return clauses
+
+
+def _json_valid_columns(clauses: Iterable[str]) -> set[str]:
+    return {m.group(1) for clause in clauses for m in _JSON_VALID.finditer(clause)}
 
 
 def _replace(col: ColumnInfo, **changes: object) -> ColumnInfo:

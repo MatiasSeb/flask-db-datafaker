@@ -32,3 +32,10 @@ def test_describe_unknown_table(sqlite_db):
     engine = make_engine(build_sqlite_url(sqlite_db))
     with pytest.raises(LookupError):
         describe_table(engine, "nope")
+
+
+def test_json_valid_checks_mark_json_text_columns():
+    from datafaker.db.introspect import _json_valid_columns
+
+    clauses = ["json_valid(`meta`)", "JSON_VALID( `extra_data` ) and 1", "price > 0"]
+    assert _json_valid_columns(clauses) == {"meta", "extra_data"}

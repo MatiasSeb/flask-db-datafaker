@@ -39,6 +39,10 @@ def portable_metadata(source: Engine, names: Sequence[str]) -> MetaData:
                 col_type = col.type.as_generic()
             except NotImplementedError:
                 col_type = Text()
+            if getattr(col_type, "collation", None):
+                # Collations are engine specific (utf8mb4_bin means nothing to SQLite).
+                col_type = col_type.copy()
+                col_type.collation = None
             if isinstance(col.type, Enum):
                 # PostgreSQL needs a named type; others render it as VARCHAR + CHECK.
                 col_type = Enum(*col.type.enums, name=col.type.name or f"{name}_{col.name}_enum")
