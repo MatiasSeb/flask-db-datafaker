@@ -4,7 +4,7 @@ import os
 import uuid
 
 import pytest
-from sqlalchemy import make_url, text
+from sqlalchemy import URL, inspect, make_url, text
 from sqlalchemy.exc import DBAPIError
 
 from datafaker.db.engines import make_engine
@@ -104,3 +104,63 @@ def test_sandbox_from_postgres_to_sqlite(pg, tmp_path):
     _, engine, _ = pg
     result = create_sandbox(engine, new_sqlite_url(tmp_path / "sb.sqlite"), rows=25, seed=3)
     assert result.rows == {"plants": 25, "devices": 25, "telemetry": 25}
+
+
+@pytest.fixture
+def pg_with_checks(pg):
+    url, engine, schema = pg
+    with engine.begin() as db:
+        db.execute(
+            text(
+                """
+                ALTER TABLE plants ADD CONSTRAINT ck_code CHECK (code <> '');
+                ALTER TABLE telemetry ADD CONSTRAINT uq_dev_time UNIQUE (device_id, reading_time);
+                CREATE INDEX ix_telemetry_time ON telemetry (reading_time DESC);
+                CREATE INDEX ix_plants_lower ON plants (lower(code));
+                """
+            )
+        )
+    return url, engine, schema
+
+
+def test_sandbox_into_postgres_keeps_checks_and_indexes(pg_with_checks):
+    from datafaker.generate.sandbox import create_sandbox
+
+    url, engine, _ = pg_with_checks
+    target_schema = f"sb_{uuid.uuid4().hex[:8]}"
+    with make_engine(url).begin() as db:
+        db.execute(text(f"CREATE SCHEMA {target_schema}"))
+    target_url = url.update_query_dict({"options": f"-csearch_path={target_schema}"})
+    try:
+        result = create_sandbox(engine, target_url, rows=20, seed=4)
+        assert result.rows == {"plants": 20, "devices": 20, "telemetry": 20}
+        assert result.skipped == ["plants: index ix_plants_lower (an expression index)"]
+        target = make_engine(target_url)
+        try:
+            insp = inspect(target)
+            assert [c["name"] for c in insp.get_check_constraints("plants")] == ["ck_code"]
+            assert {i["name"] for i in insp.get_indexes("telemetry")} >= {"ix_telemetry_time"}
+            assert [u["column_names"] for u in insp.get_unique_constraints("telemetry")] == [
+                ["device_id", "reading_time"]
+            ]
+            with pytest.raises(DBAPIError, match="ck_code"), target.begin() as db:
+                db.execute(text("INSERT INTO plants (code) VALUES ('')"))
+        finally:
+            target.dispose()
+    finally:
+        with make_engine(url).begin() as db:
+            db.execute(text(f"DROP SCHEMA {target_schema} CASCADE"))
+
+
+def test_sandbox_into_sqlite_reports_postgres_checks(pg_with_checks, tmp_path):
+    from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
+
+    _, engine, _ = pg_with_checks
+    result = create_sandbox(engine, new_sqlite_url(tmp_path / "sb.sqlite"), rows=5, seed=5)
+    assert any("CHECK" in n and "PostgreSQL" in n for n in result.skipped)
+    assert any("ix_plants_lower" in n for n in result.skipped)
+    sb = make_engine(URL.create("sqlite", database=str(tmp_path / "sb.sqlite")))
+    try:
+        assert "ix_telemetry_time" in {i["name"] for i in inspect(sb).get_indexes("telemetry")}
+    finally:
+        sb.dispose()

@@ -7,7 +7,7 @@ database the user points to (for example a throwaway PostgreSQL container).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import URL, Engine
@@ -26,6 +26,7 @@ class SandboxResult:
     url: URL
     tables: list[str]
     rows: dict[str, int]
+    skipped: list[str] = field(default_factory=list)  # parts of the schema not copied
 
 
 def new_sqlite_url(path: str | Path) -> URL:
@@ -71,7 +72,7 @@ def create_sandbox(
     target = make_engine(target_url)
     try:
         try:
-            md = clone_schema(source, target, ordered)
+            copy = clone_schema(source, target, ordered)
         except ValueError as exc:
             raise GenerationError(str(exc)) from None
         counts: dict[str, int] = {}
@@ -88,8 +89,8 @@ def create_sandbox(
                 locale=locale,
             )
             counts[name] = insert_rows(
-                target, info, gen, per_table[name], table=md.tables[name]
+                target, info, gen, per_table[name], table=copy.metadata.tables[name]
             ).inserted
     finally:
         target.dispose()
-    return SandboxResult(url=target_url, tables=ordered, rows=counts)
+    return SandboxResult(url=target_url, tables=ordered, rows=counts, skipped=copy.skipped)
