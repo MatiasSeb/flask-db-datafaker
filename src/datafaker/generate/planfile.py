@@ -89,14 +89,23 @@ def plans_or_suggestions(plan: PlanFile | None, info: TableInfo) -> list[ColumnP
 def load_plan(path: str | Path) -> PlanFile:
     file = Path(path).expanduser()
     try:
-        data = tomllib.loads(file.read_text(encoding="utf-8"))
+        content = file.read_bytes()
     except FileNotFoundError:
         raise PlanFileError(f"Plan file not found: {file}") from None
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
         raise PlanFileError(f"Could not read {file}: {exc}") from None
+    return loads_plan(content, source=file.name)
+
+
+def loads_plan(content: bytes, *, source: str = "plan file") -> PlanFile:
+    """Read a plan from the bytes of a TOML file, e.g. an upload."""
+    try:
+        data = tomllib.loads(content.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise PlanFileError(f"{source} is not a UTF-8 text file.") from None
     except tomllib.TOMLDecodeError as exc:
-        raise PlanFileError(f"{file.name} is not valid TOML: {exc}") from None
-    return parse_plan(data, source=file.name)
+        raise PlanFileError(f"{source} is not valid TOML: {exc}") from None
+    return parse_plan(data, source=source)
 
 
 def parse_plan(data: dict[str, object], *, source: str = "plan file") -> PlanFile:
@@ -222,20 +231,33 @@ def _no_unknown_keys(data: dict[str, object], allowed: set[str], where: str) -> 
 
 def dump_plan(infos: Sequence[TableInfo], *, rows: int | None = None) -> str:
     """The suggested plan of these tables as an editable TOML document."""
+    return dump_plans([(info, [suggest(c) for c in info.columns], rows) for info in infos])
+
+
+def dump_plans(
+    tables: Sequence[tuple[TableInfo, Sequence[ColumnPlan], int | None]],
+    *,
+    seed: int | None = None,
+    locale: str | None = None,
+) -> str:
+    """These plans as an editable TOML document: (table, column plans, rows or None)."""
     lines = [
         "# datafaker plan file, written " + dt.datetime.now().strftime("%Y-%m-%d %H:%M") + ".",
         "# Edit what you want and delete what you don't: columns left out keep the suggestion.",
-        "# Use it with --plan, e.g. datafaker fill <table> --plan <this file>",
+        "# Use it with --plan, e.g. datafaker fill <table> --plan <this file>,",
+        "# or load it on the table's page in the web UI.",
         "# Strategies: " + ", ".join(STRATEGIES) + ".",
         "",
-        '# locale = "en_US"  # ' + ", ".join(sorted(LOCALES)),
-        "# seed = 42",
+        f"locale = {_toml(locale)}"
+        if locale
+        else '# locale = "en_US"  # ' + ", ".join(sorted(LOCALES)),
+        f"seed = {seed}" if seed is not None else "# seed = 42",
     ]
-    for info in infos:
+    for info, plans, rows in tables:
         lines += ["", f"[tables.{_key(info.name)}]"]
         lines.append(f"rows = {rows}" if rows is not None else "# rows = 100")
-        for col in info.columns:
-            plan = suggest(col)
+        for plan in plans:
+            col = plan.column
             notes = [col.type]
             if col.primary_key:
                 notes.append("primary key")
