@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Web UI: **Plan file** on a table page downloads the column settings, rows, seed and language as a plan file, and loads one back.
 - CI runs integration tests against real MySQL 8.4 and MariaDB 11.8, read-only connections included.
