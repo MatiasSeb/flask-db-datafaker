@@ -100,10 +100,10 @@ def _copy(source: Engine, names: Sequence[str], target_dialect: str | None) -> S
         single_unique = {c.name for c in info.columns if c.unique}
         uniques = [
             UniqueConstraint(*uc["column_names"])
-            for uc in insp.get_unique_constraints(name)
+            for uc in _unique_constraints(insp, name)
             if len(uc["column_names"]) > 1
         ]
-        unique_sets = {tuple(uc["column_names"]) for uc in insp.get_unique_constraints(name)}
+        unique_sets = {tuple(uc["column_names"]) for uc in _unique_constraints(insp, name)}
         checks = _checks(insp, name, same_engine, skipped)
         table = Table(name, md, *columns, *fks, *uniques, *checks)
         for ix in _indexes(insp, name, skipped):
@@ -124,6 +124,13 @@ def _copy(source: Engine, names: Sequence[str], target_dialect: str | None) -> S
             options = ix.get("dialect_options", {}) if same_engine else {}
             Index(ix_name, *(table.c[c] for c in cols), unique=bool(ix.get("unique")), **options)
     return SchemaCopy(md, skipped)
+
+
+def _unique_constraints(insp: Inspector, table: str) -> list[dict]:
+    try:
+        return insp.get_unique_constraints(table)
+    except NotImplementedError:
+        return []  # SQL Server: they show up as unique indexes, copied below
 
 
 def _checks(insp: Inspector, table: str, same_engine: bool, skipped: list[str]) -> list:
