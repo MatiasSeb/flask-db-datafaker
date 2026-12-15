@@ -8,6 +8,8 @@ A local web tool that connects to your **development** database, reads its table
 
 ## How it works
 
+![A table page: each column with its suggested fill strategy](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/table.png)
+
 1. Pick your engine and connect.
 2. Open a table. datafaker suggests how to fill each column from its type and name: `email` gets emails, `created_at` recent dates, `temperature` or `rpm` a realistic sensor signal, foreign keys reuse ids that already exist, auto-increment keys are left to the database.
 3. Adjust any column (ranges, lists, patterns, % of NULLs, Faker provider), choose the number of rows, a seed and the language of the data.
@@ -15,9 +17,13 @@ A local web tool that connects to your **development** database, reads its table
 
 Fill parent tables before child tables, so foreign keys have something to point to.
 
+![Preview of ten generated sensor readings before inserting](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/preview.png)
+
 ### Not writing to your database
 
 If you don't want datafaker to touch your data, tick **Read-only** when connecting. The app then only offers to export: on PostgreSQL and MySQL the session itself is read-only and SQLite is opened read-only; on Oracle and SQL Server datafaker refuses writes on its side, so use a database user with read-only grants there.
+
+![The Export page: pick tables, rows and format](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/export.png)
 
 Exports are available on every connection: **Download** on a table page (with your column settings) or the **Export** page for several tables at once. Formats:
 
@@ -49,6 +55,8 @@ Types are copied in their portable form: engine-specific ones such as `inet` bec
 ### Streaming
 
 From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
+
+![The Streams page with one running stream](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/streams.png)
 
 ## Command line
 
@@ -198,6 +206,7 @@ tests/
 - [x] Release on PyPI and ghcr.io
 - [x] Per-column settings in the CLI: plan files
 - [x] Download and load plan files in the web UI
+- [x] Screenshots in the README
 - [ ] Ideas: more industrial profiles
 
 ## Releasing
