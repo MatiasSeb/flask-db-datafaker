@@ -164,6 +164,8 @@ def _suggest(col: ColumnInfo) -> ColumnPlan:
         return ColumnPlan(col, "bytes", {"size": min(col.length or 16, 64)})
 
     if cat in {Category.STRING, Category.TEXT}:
+        if col.json_text:
+            return ColumnPlan(col, "json")
         if tokens & {"status", "estado"}:
             return ColumnPlan(col, "choice", {"values": "active,inactive,pending"})
         if tokens & {"country", "pais"}:
