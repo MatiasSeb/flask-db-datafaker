@@ -1,3 +1,5 @@
+import pytest
+
 from datafaker.__main__ import main
 
 
@@ -270,3 +272,119 @@ def test_sandbox_page_needs_a_table(client, sqlite_db, tmp_path):
         "/sandbox", data={"path": str(tmp_path / "x.sqlite"), "rows": "5", "locale": "en_US"}
     )
     assert b"Choose at least one table." in res.data
+
+
+def test_download_plan_keeps_the_page_settings(client, sqlite_db):
+    import tomllib
+
+    _connect(client, sqlite_db)
+    data = {
+        "rows": "40",
+        "seed": "9",
+        "locale": "es_CL",
+        "download_plan": "1",
+        "c1-strategy": "choice",
+        "c1-values": "press-01,lathe-02",
+        "c2-null_pct": "15",
+    }
+    res = client.post("/tables/machines", data=data)
+    assert res.status_code == 200
+    assert "machines.plan.toml" in res.headers["Content-Disposition"]
+    plan = tomllib.loads(res.data.decode())
+    assert (plan["seed"], plan["locale"]) == (9, "es_CL")
+    table = plan["tables"]["machines"]
+    assert table["rows"] == 40
+    assert table["columns"]["name"] == {"strategy": "choice", "values": "press-01,lathe-02"}
+    assert table["columns"]["installed_at"]["null_pct"] == 15
+
+
+def test_download_plan_refuses_invalid_settings(client, sqlite_db):
+    _connect(client, sqlite_db)
+    data = {"rows": "5", "locale": "en_US", "download_plan": "1", "c0-strategy": "sequence"}
+    data["c0-start"] = "abc"
+    res = client.post("/tables/machines", data=data)
+    assert res.headers["Content-Type"].startswith("text/html")
+    assert b"Start must be a whole number." in res.data
+
+
+def _upload(client, table, content, name="plan.toml"):
+    import io
+
+    data = {
+        "rows": "100",
+        "locale": "en_US",
+        "load_plan": "1",
+        "plan_file": (io.BytesIO(content), name),
+    }
+    return client.post(f"/tables/{table}", data=data, content_type="multipart/form-data")
+
+
+def test_load_plan_fills_the_page(client, sqlite_db):
+    _connect(client, sqlite_db)
+    content = b"""
+seed = 4
+locale = "es_CL"
+
+[tables.machines]
+rows = 12
+
+[tables.machines.columns.name]
+strategy = "choice"
+values = ["press-01", "lathe-02"]
+"""
+    res = _upload(client, "machines", content)
+    assert res.status_code == 200
+    assert b"Loaded the settings for machines from plan.toml" in res.data
+    assert b'value="press-01,lathe-02"' in res.data
+    assert b'value="12"' in res.data and b'value="4"' in res.data
+    assert b'<option selected value="es_CL">' in res.data or b'value="es_CL" selected' in res.data
+    # the loaded settings are now the page's settings: preview uses them
+    data = {"rows": "12", "locale": "es_CL", "preview": "1"}
+    data.update({"c1-strategy": "choice", "c1-values": "press-01,lathe-02"})
+    res = client.post("/tables/machines", data=data)
+    assert b"press-01" in res.data or b"lathe-02" in res.data
+
+
+def test_download_then_load_round_trips(client, sqlite_db):
+    _connect(client, sqlite_db)
+    data = {"rows": "7", "locale": "en_US", "download_plan": "1", "c2-strategy": "null"}
+    downloaded = client.post("/tables/machines", data=data).data
+    res = _upload(client, "machines", downloaded, name="machines.plan.toml")
+    assert b"Loaded the settings for machines" in res.data
+    assert b'<option value="null" selected>' in res.data
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"[tables\n", b"not valid TOML"),
+        (b"\xff\xfe", b"not a UTF-8 text file"),
+        (b'[tables.machines.columns.nope]\nstrategy = "null"\n', b"has no column nope"),
+        (b'[tables.machines.columns.name]\nstrategy = "sequence"\n', b"does not fit"),
+        (b"[tables.readings]\nrows = 5\n", b"has no settings for machines"),
+    ],
+)
+def test_load_plan_errors_keep_the_page(client, sqlite_db, content, message):
+    _connect(client, sqlite_db)
+    res = _upload(client, "machines", content)
+    assert res.status_code == 200
+    assert message in res.data
+    assert b"Loaded the settings" not in res.data
+
+
+def test_load_plan_without_file(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "load_plan": "1"})
+    assert b"Choose a plan file to load." in res.data
+
+
+def test_load_plan_rejects_big_files(client, sqlite_db):
+    _connect(client, sqlite_db)
+    res = _upload(client, "machines", b"#" * (300 * 1024))
+    assert b"too big" in res.data
+
+
+def test_read_only_connection_can_still_save_and_load_plans(client, sqlite_db):
+    client.post("/connect/sqlite", data={"path": str(sqlite_db), "read_only": "y"})
+    res = client.get("/tables/machines")
+    assert b"Download plan" in res.data and b"Load plan" in res.data

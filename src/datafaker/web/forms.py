@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from flask_wtf import FlaskForm
+from flask_wtf.file import FileField
 from wtforms import (
     BooleanField,
     FloatField,
@@ -81,6 +82,12 @@ class GenerateForm(FlaskForm):
     insert = SubmitField("Insert rows")
     stream = SubmitField("Start streaming")
     export = SubmitField("Download")
+    plan_file = FileField(
+        "Plan file (.toml)",
+        description="Columns the file leaves out get their suggested setting.",
+    )
+    download_plan = SubmitField("Download plan")
+    load_plan = SubmitField("Load plan")
 
 
 class ExportForm(FlaskForm):
