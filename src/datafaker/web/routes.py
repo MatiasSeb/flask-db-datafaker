@@ -349,13 +349,19 @@ def _load_plan_file(
         return plans
     rows = plan.tables[info.name].rows
     if rows:
-        form.rows.data = rows
+        _show(form.rows, rows)
     if plan.seed is not None:
-        form.seed.data = plan.seed
+        _show(form.seed, plan.seed)
     if plan.locale:
-        form.locale.data = plan.locale
+        _show(form.locale, plan.locale)
     flash(f"Loaded the settings for {info.name} from {source}. Preview, then insert.", "success")
     return loaded
+
+
+def _show(field, value: object) -> None:
+    """Put ``value`` in a submitted field; WTForms renders what was posted unless cleared."""
+    field.data = value
+    field.raw_data = None
 
 
 def _download_plan(info: TableInfo, plans: list[ColumnPlan], form: GenerateForm):
