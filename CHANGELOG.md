@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI runs integration tests against Oracle Database Free 23 and SQL Server 2022, like it does for PostgreSQL, MySQL and MariaDB.
+- SQL export for Oracle moves identity counters past the exported keys, as it already did for PostgreSQL and SQL Server.
+
 ## 1.1.0
 
 - Web UI: **Plan file** on a table page downloads the column settings, rows, seed and language as a plan file, and loads one back.
