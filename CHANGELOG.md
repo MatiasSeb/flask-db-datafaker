@@ -3,6 +3,8 @@
 ## Unreleased
 
 - CI runs integration tests against Oracle Database Free 23 and SQL Server 2022, like it does for PostgreSQL, MySQL and MariaDB.
+- Fix: SQL Server tables could not be opened (SQLAlchemy cannot reflect its unique constraints; they are read from unique indexes instead).
+- Fix: Oracle `NUMBER(p, s)` columns with decimals were generated as integers.
 - SQL export for Oracle moves identity counters past the exported keys, as it already did for PostgreSQL and SQL Server.
 
 ## 1.1.0

@@ -39,3 +39,23 @@ def test_json_valid_checks_mark_json_text_columns():
 
     clauses = ["json_valid(`meta`)", "JSON_VALID( `extra_data` ) and 1", "price > 0"]
     assert _json_valid_columns(clauses) == {"meta", "extra_data"}
+
+
+def test_oracle_number_with_scale_is_decimal():
+    from sqlalchemy.dialects import mysql, oracle
+
+    from datafaker.db.introspect import Category, categorize
+
+    assert categorize(oracle.NUMBER(7, 2)) is Category.DECIMAL
+    assert categorize(oracle.NUMBER(10)) is Category.INTEGER
+    assert categorize(mysql.DOUBLE(10, 2)) is Category.FLOAT
+
+
+def test_dialects_without_unique_constraint_reflection():
+    from datafaker.db.introspect import unique_constraints
+
+    class NoUniques:
+        def get_unique_constraints(self, table):
+            raise NotImplementedError
+
+    assert unique_constraints(NoUniques(), "t") == []
