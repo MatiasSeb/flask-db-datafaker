@@ -388,3 +388,16 @@ def test_read_only_connection_can_still_save_and_load_plans(client, sqlite_db):
     client.post("/connect/sqlite", data={"path": str(sqlite_db), "read_only": "y"})
     res = client.get("/tables/machines")
     assert b"Download plan" in res.data and b"Load plan" in res.data
+
+
+def test_walk_group_by_from_the_table_page(client, sqlite_db):
+    _connect(client, sqlite_db)
+    client.post("/tables/machines", data={"rows": "3", "locale": "en_US", "insert": "1"})
+    res = client.get("/tables/readings")
+    assert b"Separate signal per (column)" in res.data
+    # readings: id, machine_id, temperature, rpm
+    data = {"rows": "30", "locale": "en_US", "preview": "1", "c2-strategy": "walk"}
+    res = client.post("/tables/readings", data=data | {"c2-group_by": "machine_id"})
+    assert b"Nothing has been written yet" in res.data
+    res = client.post("/tables/readings", data=data | {"c2-group_by": "plant"})
+    assert b"per plant" in res.data

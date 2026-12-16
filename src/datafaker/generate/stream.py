@@ -6,16 +6,19 @@ import datetime as dt
 import secrets
 import threading
 from dataclasses import dataclass, field
+from typing import Any
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from datafaker.db.introspect import TableInfo
 from datafaker.generate.generator import RowGenerator
-from datafaker.generate.runner import insert_rows
+from datafaker.generate.runner import insert_rows, reflect
 
 MAX_STREAMS = 20
 MIN_INTERVAL = 0.1
 MAX_ROWS_PER_TICK = 10_000
+# Rows read from the end of the table to find where each sensor signal left off.
+RESUME_SAMPLE = 5_000
 
 
 class StreamError(ValueError):
@@ -55,6 +58,52 @@ class StreamJob:
         }
 
 
+def resume_from_table(engine: Engine, info: TableInfo, generator: RowGenerator) -> None:
+    """Continue the table's data instead of starting over.
+
+    Time series columns go on after their latest value and random walks after their last
+    value, per group for walks with ``group_by``. The latest rows are the ones with the
+    highest time series value or, without one, the highest single-column primary key.
+    """
+    generator.continuous = True
+    table = reflect(engine, info.name)
+    series = [p.column.name for p in generator.plans if p.strategy == "timeseries"]
+    walks = [p for p in generator.plans if p.strategy == "walk"]
+    order = series[0] if series else (info.primary_key[0] if len(info.primary_key) == 1 else None)
+    with engine.connect() as db:
+        for name in series:
+            latest = db.execute(select(func.max(table.c[name]))).scalar()
+            if latest is not None:
+                generator.last_time[name] = _naive(latest, generator)
+        if not walks or order is None:
+            return
+        groups = {generator.group_column(p) for p in walks} - {""}
+        wanted = sorted({p.column.name for p in walks} | groups)
+        query = (
+            select(*(table.c[c] for c in wanted))
+            .where(table.c[order].is_not(None))
+            .order_by(table.c[order].desc())
+            .limit(RESUME_SAMPLE)
+        )
+        found: dict[Any, float] = {}
+        for row in db.execute(query).mappings():
+            for plan in walks:
+                name, group = plan.column.name, generator.group_column(plan)
+                key = generator.walk_key(name, row[group]) if group else name
+                if key not in found and row[name] is not None:
+                    found[key] = float(row[name])
+    generator._state.update(found)
+
+
+def _naive(value: Any, generator: RowGenerator) -> dt.datetime:
+    """A stored time as a naive datetime in the generator's zone."""
+    if not isinstance(value, dt.datetime):
+        value = dt.datetime.combine(value, dt.time())
+    if value.tzinfo is not None:
+        value = value.astimezone(generator.tz).replace(tzinfo=None)
+    return value
+
+
 def run_stream(
     engine: Engine,
     info: TableInfo,
@@ -65,13 +114,14 @@ def run_stream(
 ) -> None:
     """Blocking loop: insert one batch per tick until stopped, failed or ``max_ticks``."""
     try:
+        resume_from_table(engine, info, generator)
         while not job._stop.is_set():
-            # Time series columns end "now" on every tick, so data looks live.
-            generator.now = dt.datetime.now().replace(microsecond=0)
+            # Time series columns reach "now" on every tick, so data looks live.
+            generator.now = generator.current_time()
             result = insert_rows(engine, info, generator, job.rows_per_tick)
             job.inserted += result.inserted
             job.ticks += 1
-            job.last_tick_at = generator.now
+            job.last_tick_at = dt.datetime.now().replace(microsecond=0)
             if max_ticks is not None and job.ticks >= max_ticks:
                 break
             if job._stop.wait(job.interval):

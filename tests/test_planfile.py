@@ -289,3 +289,38 @@ def test_tables_shows_plan(sqlite_db, plan_file, capsys):
     path.write_text("[tables.readings.columns.temperature]\nnull_pct = 10\n", encoding="utf-8")
     assert main(["tables", "readings", "--url", f"sqlite:///{sqlite_db}", "--plan", str(path)]) == 0
     assert "10% NULL" in capsys.readouterr().out
+
+
+def test_timezone_and_walk_group_by(readings):
+    plan = parse_plan(
+        {
+            "timezone": "America/Santiago",
+            "tables": {
+                "readings": {
+                    "columns": {"temperature": {"strategy": "walk", "group_by": "machine_id"}}
+                }
+            },
+        }
+    )
+    assert plan.timezone == "America/Santiago"
+    temp = by_name(plan.plans_for(readings))["temperature"]
+    assert temp.params["group_by"] == "machine_id"
+    assert temp.params["min"] == suggest(temp.column).params["min"]  # other settings kept
+    with pytest.raises(PlanFileError, match="Unknown time zone"):
+        parse_plan({"timezone": "Nowhere/Land"})
+
+
+def test_cli_fill_with_group_by_and_timezone(sqlite_db, tmp_path, capsys):
+    url = f"sqlite:///{sqlite_db}"
+    plan = tmp_path / "plan.toml"
+    plan.write_text(
+        'timezone = "UTC"\n'
+        "[tables.readings.columns.temperature]\n"
+        'strategy = "walk"\n'
+        'group_by = "machine_id"\n'
+    )
+    assert main(["fill", "machines", "-n", "4", "--url", url]) == 0
+    args = ["fill", "readings", "-n", "40", "--url", url, "--plan", str(plan)]
+    assert main([*args, "--timezone", "America/Santiago"]) == 0
+    assert main(["fill", "machines", "-n", "1", "--url", url, "--timezone", "Mars/Base"]) == 1
+    assert "Unknown time zone" in capsys.readouterr().err

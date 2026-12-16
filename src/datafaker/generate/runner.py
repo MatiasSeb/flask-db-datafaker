@@ -35,6 +35,7 @@ def build_generator(
     seed: int | None,
     locale: str,
     fk_values_override: dict[str, list[Any]] | None = None,
+    timezone: str | None = None,
 ) -> RowGenerator:
     """Create a generator primed with data from the database (FK targets, used keys).
 
@@ -79,6 +80,7 @@ def build_generator(
         locale=locale,
         fk_values=fk_values,
         existing_unique=existing_unique,
+        timezone=timezone,
     )
 
 

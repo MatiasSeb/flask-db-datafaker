@@ -86,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
             choices=sorted(LOCALES),
             help=f"Language of the fake data (default: {DEFAULT_LOCALE}).",
         )
+        p.add_argument(
+            "--timezone",
+            help="Zone of generated times: UTC, local or e.g. America/Santiago "
+            "(default: DATAFAKER_TIMEZONE, else UTC).",
+        )
 
     def add_generation_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("table", help="Table to fill.")
@@ -219,6 +224,11 @@ def seed_and_locale(args: argparse.Namespace, plan: PlanFile | None) -> tuple[in
     return seed, locale
 
 
+def timezone_for(args: argparse.Namespace, plan: PlanFile | None) -> str | None:
+    """Command line first, then the plan file; None leaves DATAFAKER_TIMEZONE or UTC."""
+    return getattr(args, "timezone", None) or (plan.timezone if plan else None)
+
+
 def rows_for(args: argparse.Namespace, plan: PlanFile | None, table: str) -> int:
     if args.rows is not None:
         return args.rows
@@ -260,6 +270,7 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
         rows=rows,
         seed=seed,
         locale=locale,
+        timezone=timezone_for(args, plan),
         # An explicit --rows applies to every table, over the plan's row counts.
         plan=_without_rows(plan) if plan and args.rows is not None else plan,
     )
@@ -304,7 +315,14 @@ def cmd_export(args: argparse.Namespace) -> int:
         )
         for n in names
     ]
-    file = export(engine, requests, ExportFormat(args.fmt), seed=seed, locale=locale)
+    file = export(
+        engine,
+        requests,
+        ExportFormat(args.fmt),
+        seed=seed,
+        locale=locale,
+        timezone=timezone_for(args, plan),
+    )
     out = Path(args.output or file.filename)
     out.write_bytes(file.content)
     summary = _rows_summary(r.rows for r in requests)
@@ -339,7 +357,9 @@ def cmd_fill(args: argparse.Namespace) -> int:
     engine = connect(args.url)
     info = describe_table(engine, args.table)
     plans = plans_or_suggestions(plan, info)
-    generator = build_generator(engine, info, plans, seed=seed, locale=locale)
+    generator = build_generator(
+        engine, info, plans, seed=seed, locale=locale, timezone=timezone_for(args, plan)
+    )
     result = insert_rows(engine, info, generator, rows, batch_size=args.batch_size)
     print(f"Inserted {result.inserted:,} rows into {result.table}.")
     return 0
@@ -355,7 +375,9 @@ def cmd_stream(args: argparse.Namespace) -> int:
     engine = connect(args.url)
     info = describe_table(engine, args.table)
     plans = plans_or_suggestions(plan, info)
-    generator = build_generator(engine, info, plans, seed=seed, locale=locale)
+    generator = build_generator(
+        engine, info, plans, seed=seed, locale=locale, timezone=timezone_for(args, plan)
+    )
     job = StreamJob(
         id="cli",
         connection_id="cli",

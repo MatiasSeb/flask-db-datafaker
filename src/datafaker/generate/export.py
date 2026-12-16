@@ -126,6 +126,7 @@ def generate_dataset(
     *,
     seed: int | None = None,
     locale: str = "en_US",
+    timezone: str | None = None,
 ) -> list[TableData]:
     by_name = {r.name: r for r in requests}
     total = sum(r.rows for r in requests)
@@ -154,6 +155,7 @@ def generate_dataset(
             seed=None if seed is None else seed + i,
             locale=locale,
             fk_values_override=extra,
+            timezone=timezone,
         )
         rows = gen.rows(req.rows)
         produced[name] = TableData(info=info, columns=gen.columns, rows=rows)
@@ -368,10 +370,11 @@ def export(
     *,
     seed: int | None = None,
     locale: str = "en_US",
+    timezone: str | None = None,
 ) -> ExportFile:
     if fmt is ExportFormat.PARQUET and not parquet_available():
         raise GenerationError(PARQUET_HINT)
-    tables = generate_dataset(engine, requests, seed=seed, locale=locale)
+    tables = generate_dataset(engine, requests, seed=seed, locale=locale, timezone=timezone)
     stem = tables[0].info.name if len(tables) == 1 else "dataset"
     match fmt:
         case ExportFormat.CSV if len(tables) == 1:

@@ -48,6 +48,7 @@ def create_sandbox(
     seed: int | None = None,
     locale: str = "en_US",
     plan: PlanFile | None = None,
+    timezone: str | None = None,
 ) -> SandboxResult:
     """``rows`` per table, unless ``plan`` sets another number for a table."""
     if not 0 <= rows <= MAX_ROWS:
@@ -87,6 +88,7 @@ def create_sandbox(
                 plans[name],
                 seed=None if seed is None else seed + i,
                 locale=locale,
+                timezone=timezone,
             )
             counts[name] = insert_rows(
                 target, info, gen, per_table[name], table=copy.metadata.tables[name]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Random walks (`walk`) take `group_by`: one independent signal per value of another column, e.g. `group_by = "machine_id"`, each with its own starting point drawn from the seed. Plans without it behave as before.
+- Streams continue the table instead of starting over: sensor signals resume from their last value (per group), and time series continue after the latest time already written, with times that only move forward between and within ticks.
+- Generated times are in UTC by default, instead of the computer's local time. Choose the zone with `timezone` in a plan file, `--timezone` or `DATAFAKER_TIMEZONE` (`UTC`, `local` or an IANA name such as `America/Santiago`).
+- CI runs integration tests against Oracle Database Free 23 and SQL Server 2022, like it does for PostgreSQL, MySQL and MariaDB.
+- Fix: SQL Server tables could not be opened (SQLAlchemy cannot reflect its unique constraints; they are read from unique indexes instead).
+- Fix: Oracle `NUMBER(p, s)` columns with decimals were generated as integers.
+- SQL export for Oracle moves identity counters past the exported keys, as it already did for PostgreSQL and SQL Server.
 - Sandbox and SQLite export copy indexes on plain columns and composite unique keys. CHECK constraints are copied when the sandbox uses the same engine as the source. The CLI and the web UI list what was not copied (checks for another engine, expression indexes).
 
 ## 1.1.0

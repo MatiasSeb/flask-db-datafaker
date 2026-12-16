@@ -6,6 +6,7 @@ does not mention keeps the suggestion, so a plan file can be as short as one col
 
     locale = "es_CL"
     seed = 42
+    timezone = "UTC"
 
     [tables.readings]
     rows = 5000
@@ -27,11 +28,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from datafaker.db.introspect import ColumnInfo, TableInfo
-from datafaker.generate.generator import LOCALES
+from datafaker.generate.generator import LOCALES, GenerationError, resolve_timezone
 from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.strategies import STRATEGIES, parse_params, strategies_for
 
-TOP_KEYS = {"locale", "seed", "tables"}
+TOP_KEYS = {"locale", "seed", "timezone", "tables"}
 TABLE_KEYS = {"rows", "columns"}
 COLUMN_KEYS = {"strategy", "null_pct"}
 
@@ -58,6 +59,7 @@ class PlanFile:
     source: str = "plan file"
     locale: str | None = None
     seed: int | None = None
+    timezone: str | None = None
     tables: dict[str, TablePlan] = field(default_factory=dict)
 
     def rows_for(self, table: str, default: int) -> int:
@@ -125,6 +127,16 @@ def parse_plan(data: dict[str, object], *, source: str = "plan file") -> PlanFil
         if not _is_int(seed):
             raise PlanFileError(f"{source}: seed must be a whole number.")
         plan.seed = int(seed)  # type: ignore[arg-type]
+
+    timezone = data.get("timezone")
+    if timezone is not None:
+        if not isinstance(timezone, str):
+            raise PlanFileError(f'{source}: timezone must be text, e.g. "UTC".')
+        try:
+            resolve_timezone(timezone)
+        except GenerationError as exc:
+            raise PlanFileError(f"{source}: {exc}") from None
+        plan.timezone = timezone
 
     tables = data.get("tables", {})
     if not isinstance(tables, dict):
@@ -252,6 +264,7 @@ def dump_plans(
         if locale
         else '# locale = "en_US"  # ' + ", ".join(sorted(LOCALES)),
         f"seed = {seed}" if seed is not None else "# seed = 42",
+        '# timezone = "UTC"  # times are written in this zone: UTC, local or e.g. America/Santiago',
     ]
     for info, plans, rows in tables:
         lines += ["", f"[tables.{_key(info.name)}]"]
