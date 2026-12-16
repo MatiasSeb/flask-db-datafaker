@@ -28,7 +28,7 @@ from datafaker.generate.planfile import (
     plans_or_suggestions,
     quality_or_overrides,
 )
-from datafaker.generate.quality import quality_report
+from datafaker.generate.quality import Target, quality_report
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.sinks import make_sink
@@ -458,6 +458,8 @@ def cmd_stream(args: argparse.Namespace) -> int:
         locale=locale,
         timezone=timezone_for(args, plan),
         quality=quality_or_overrides(plan, info, injected(args)),
+        # Kafka and MQTT messages have no constraints: every problem fits.
+        target=Target.FILE if sink else Target.DATABASE,
     )
     job = StreamJob(
         id="cli",
@@ -484,6 +486,7 @@ def cmd_stream(args: argparse.Namespace) -> int:
         worker.join()
     verb = "Published" if sink else "Inserted"
     print(f"{verb} {job.inserted:,} rows in {job.ticks} ticks.")
+    print_quality(quality_report(generator.quality))
     if job.status == "failed":
         return fail(job.error or "stream failed")
     return 0
