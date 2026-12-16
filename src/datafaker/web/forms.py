@@ -77,6 +77,12 @@ class GenerateForm(FlaskForm):
         default=1,
         validators=[Optional(), NumberRange(min=0.1, max=86_400)],
     )
+    stream_to = StringField(
+        "Send to",
+        validators=[Optional(), Length(max=2048)],
+        description="Empty: insert into this table. Or publish each row as JSON to "
+        "kafka://localhost:9092/telemetry or mqtt://localhost:1883/plant/{machine_id}.",
+    )
     fmt = SelectField("Format", default="csv")
     preview = SubmitField("Preview")
     insert = SubmitField("Insert rows")
