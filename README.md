@@ -11,7 +11,7 @@ A local web tool that connects to your **development** database, reads its table
 ![A table page: each column with its suggested fill strategy](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/table.png)
 
 1. Pick your engine and connect.
-2. Open a table. datafaker suggests how to fill each column from its type and name: `email` gets emails, `created_at` recent dates, `temperature` or `rpm` a realistic sensor signal, foreign keys reuse ids that already exist, auto-increment keys are left to the database.
+2. Open a table. datafaker suggests how to fill each column from its type and name: `email` gets emails, `created_at` recent dates, `temperature` or `rpm` a realistic sensor signal, `energy_kwh` a meter that only goes up, `solar_irradiance` a daily curve, `machine_status` states that last a while (see [Data profiles](#data-profiles)), foreign keys reuse ids that already exist, auto-increment keys are left to the database.
 3. Adjust any column (ranges, lists, patterns, % of NULLs, Faker provider), choose the number of rows, a seed and the language of the data.
 4. Preview ten rows, then insert. Rows go in batches inside a single transaction: either all of them are written or none.
 
@@ -54,7 +54,7 @@ Types are copied in their portable form: engine-specific ones such as `inet` bec
 
 ### Streaming
 
-From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. A stream picks up where the table left off: each sensor signal (per group with `group_by`) continues from its last value in the table, and time series continue after the latest time already written, spreading each tick's rows up to now, so times only move forward and ticks never overlap. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
+From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. A stream picks up where the table left off: each sensor signal, meter and machine state (per group with `group_by`) continues from its last value in the table, and time series continue after the latest time already written, spreading each tick's rows up to now, so times only move forward and ticks never overlap. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
 
 ![The Streams page with one running stream](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/streams.png)
 
@@ -110,17 +110,47 @@ max = 1800
 group_by = "machine_id"        # one signal per machine instead of one shared curve
 
 [tables.readings.columns.status]
-strategy = "choice"
-values = ["running", "idle", "alarm"]
+strategy = "state"             # stays a while, then changes
+values = "running:70,idle:20,fault:5,maintenance:5"   # value:weight
+group_by = "machine_id"
 ```
 
 In the web UI, **Plan file** on a table page downloads the settings you chose there (columns, rows, seed, language) as such a file, and loads one back.
 
-`group_by` on a `walk` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
+`group_by` on a `walk`, `counter` or `state` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
 
 Times (time series, recent dates) are written in UTC unless you choose otherwise: `timezone` in the plan file, `--timezone` on the command line (`UTC`, `local` or a name such as `America/Santiago`), or `DATAFAKER_TIMEZONE` for the web UI and as the default of every command. Columns without a time zone get the wall clock time of that zone.
 
 Options given on the command line (`-n`, `--seed`, `--locale`, `--timezone`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
+
+## Data profiles
+
+Besides Faker values, ranges, lists and patterns, each column can use one of these strategies. They are picked automatically from the column name when it says what it holds (English or Spanish), and you can choose them for any numeric or text column in the web UI or a plan file:
+
+| Strategy | What it produces | Settings |
+|---|---|---|
+| `walk` | Sensor signal that drifts smoothly between min and max | `min`, `max`, `step`, `decimals`, `group_by`, `spike_pct` |
+| `counter` | Meter that only goes up: energy, odometer, hour meter, pieces produced | `start`, `min_increase`, `max_increase`, `decimals`, `group_by` |
+| `cycle` | Value that follows the time of the row: a smooth daily wave or a daylight curve (zero at night) | `min`, `max`, `shape` (`sine` or `daylight`), `peak_hour`, `period_hours`, `noise`, `decimals` |
+| `normal` | Measurement around a target, like part dimensions or body weight | `mean`, `stddev`, `decimals`, `spike_pct` |
+| `state` | State that lasts a number of rows, then changes, like a machine that runs, idles and fails | `values` (`value:weight,...`), `avg_rows`, `group_by` |
+| `choice` | One of a list, optionally weighted (`A:70,B:20,C:10`) | `values` |
+
+`spike_pct` turns that % of rows into anomalies: a `walk` jumps above its max for one row and then goes on as before, a `normal` value falls more than three standard deviations from the target. A `cycle` reads the table's time series column (or the current time), so with hourly readings over a few days the curve repeats every day; `period_hours = 168` and `peak_hour` counted from Monday 00:00 give a weekly cycle instead.
+
+Columns recognized by name, by environment:
+
+| Environment | Examples of column names |
+|---|---|
+| Industry and production | `temperature`, `rpm`, `pressure`, `vibration`, `torque`, `flow`, `level`, `oee`, `pieces_produced`, `run_hours`, `machine_status` (state), `fault_alarm` (rarely true), `shift`, `batch`, `quality_grade`, `board_thickness` |
+| Energy | `energy_kwh` (counter), `voltage`, `current`, `power`, `power_factor`, `frequency`, `battery_soc`, `fuel_level`, `solar_irradiance` (daylight), `power_demand` (daily cycle) |
+| Weather, environment and water | `ambient_temperature` and `outdoor_humidity` (daily cycles), `wind_speed`, `wind_direction`, `rainfall`, `co2`, `pm25`, `voc`, `ozone`, `noise_db`, `lux`, `ph`, `turbidity`, `conductivity`, `salinity`, `chlorine`, `dissolved_oxygen` |
+| Agriculture | `soil_moisture`, `ndvi`, plus the weather columns |
+| Health and wearables | `heart_rate`, `spo2`, `body_temp`, `glucose`, `systolic`, `diastolic`, `respiratory_rate`, `height`, `weight` |
+| IT and telecom | `cpu_pct`, `memory_pct`, `disk_usage`, `latency_ms`, `rssi`, `bandwidth_mbps` |
+| Fleet and mobility | `odometer` (counter), `speed`, `heading`, `altitude`, `fuel_level`, `passengers` and `occupancy` (daylight) |
+
+Ranges are typical defaults: adjust them to your equipment, and integer and `NUMERIC(p, s)` columns get values that fit them.
 
 ## Supported databases
 
@@ -221,7 +251,8 @@ tests/
 - [x] Screenshots in the README
 - [x] Oracle and SQL Server integration tests in CI
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
-- [ ] Ideas: more industrial profiles
+- [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
+- [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
 ## Releasing
 

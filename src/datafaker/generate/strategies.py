@@ -66,6 +66,12 @@ class Strategy:
     params: tuple[Param, ...] = field(default_factory=tuple)
 
 
+# Shapes of the "cycle" strategy.
+CYCLE_SHAPES: tuple[tuple[str, str], ...] = (
+    ("sine", "Smooth wave (min at the opposite hour)"),
+    ("daylight", "Daylight (min at night, peak at midday)"),
+)
+
 ALL = None
 NUMERIC = frozenset({Category.INTEGER, Category.FLOAT, Category.DECIMAL})
 TEXTUAL = frozenset({Category.STRING, Category.TEXT})
@@ -122,6 +128,44 @@ STRATEGIES: dict[str, Strategy] = {
                 Param("step", "Max change per row", "float", 1.0),
                 Param("decimals", "Decimals", "int", 2),
                 Param("group_by", "Separate signal per (column)", "text", ""),
+                Param("spike_pct", "% rows with a spike above max", "float", 0.0),
+            ),
+        ),
+        Strategy(
+            "counter",
+            "Meter that only goes up (counter)",
+            NUMERIC,
+            (
+                Param("start", "Start", "float", 0.0),
+                Param("min_increase", "Min increase per row", "float", 0.0),
+                Param("max_increase", "Max increase per row", "float", 1.0),
+                Param("decimals", "Decimals", "int", 2),
+                Param("group_by", "Separate meter per (column)", "text", ""),
+            ),
+        ),
+        Strategy(
+            "cycle",
+            "Daily cycle (follows the time column)",
+            NUMERIC,
+            (
+                Param("min", "Min", "float", 0.0),
+                Param("max", "Max", "float", 100.0),
+                Param("shape", "Shape", "choice", "sine", CYCLE_SHAPES),
+                Param("peak_hour", "Peak at hour", "float", 14.0),
+                Param("period_hours", "Period (hours)", "float", 24.0),
+                Param("noise", "Noise (+/-)", "float", 0.0),
+                Param("decimals", "Decimals", "int", 2),
+            ),
+        ),
+        Strategy(
+            "normal",
+            "Measurement around a target (normal)",
+            NUMERIC,
+            (
+                Param("mean", "Target (mean)", "float", 50.0),
+                Param("stddev", "Spread (std dev)", "float", 5.0),
+                Param("decimals", "Decimals", "int", 2),
+                Param("spike_pct", "% rows out of spec", "float", 0.0),
             ),
         ),
         Strategy(
@@ -134,7 +178,22 @@ STRATEGIES: dict[str, Strategy] = {
             "choice",
             "One of a list",
             frozenset(TEXTUAL | NUMERIC | {Category.ENUM}),
-            (Param("values", "Values (comma separated)", "text", ""),),
+            (Param("values", "Values (comma separated, value:weight)", "text", ""),),
+        ),
+        Strategy(
+            "state",
+            "State that lasts a while (machine state)",
+            frozenset(TEXTUAL | NUMERIC | {Category.ENUM}),
+            (
+                Param(
+                    "values",
+                    "States (comma separated, value:weight)",
+                    "text",
+                    "running:70,idle:20,fault:5,maintenance:5",
+                ),
+                Param("avg_rows", "Average rows before it changes", "int", 20),
+                Param("group_by", "Separate state per (column)", "text", ""),
+            ),
         ),
         Strategy(
             "boolean",
@@ -226,17 +285,63 @@ def validate_params(strategy_key: str, params: dict[str, object]) -> None:
         raise ValueError("Min must be lower than or equal to max.")
     if strategy_key == "pattern" and not str(params["pattern"]).strip():
         raise ValueError("Give a pattern, for example ??-#####.")
-    if strategy_key == "choice" and not [v for v in str(params["values"]).split(",") if v.strip()]:
-        raise ValueError("Give at least one value.")
+    if strategy_key in {"choice", "state"}:
+        weighted_values(params["values"])  # raises on an empty list or bad weights
     if strategy_key == "boolean" and not 0 <= int(params["true_pct"]) <= 100:  # type: ignore[arg-type]
         raise ValueError("% true must be between 0 and 100.")
     if "decimals" in params and not 0 <= int(params["decimals"]) <= 10:  # type: ignore[arg-type]
         raise ValueError("Decimals must be between 0 and 10.")
     if strategy_key == "walk" and float(params["step"]) <= 0:  # type: ignore[arg-type]
         raise ValueError("Max change per row must be positive.")
+    if "spike_pct" in params and not 0 <= float(params["spike_pct"]) <= 100:  # type: ignore[arg-type]
+        raise ValueError("% of spikes must be between 0 and 100.")
+    if strategy_key == "counter":
+        low, high = float(params["min_increase"]), float(params["max_increase"])  # type: ignore[arg-type]
+        if low < 0 or high < low:
+            raise ValueError("Increases must be 0 or more, with min lower than or equal to max.")
+    if strategy_key == "cycle":
+        if float(params["period_hours"]) <= 0:  # type: ignore[arg-type]
+            raise ValueError("Period must be positive.")
+        if float(params["noise"]) < 0:  # type: ignore[arg-type]
+            raise ValueError("Noise cannot be negative.")
+    if strategy_key == "normal" and float(params["stddev"]) < 0:  # type: ignore[arg-type]
+        raise ValueError("Spread cannot be negative.")
+    if strategy_key == "state" and int(params["avg_rows"]) < 1:  # type: ignore[arg-type]
+        raise ValueError("Average rows before it changes must be at least 1.")
     if strategy_key in {"recent"} and int(params["days"]) < 0:  # type: ignore[arg-type]
         raise ValueError("Days back cannot be negative.")
     if strategy_key == "timeseries" and int(params["interval"]) <= 0:  # type: ignore[arg-type]
         raise ValueError("Seconds between rows must be positive.")
     if strategy_key == "bytes" and not 1 <= int(params["size"]) <= 4096:  # type: ignore[arg-type]
         raise ValueError("Size must be between 1 and 4096.")
+
+
+def weighted_values(raw: object) -> list[tuple[str, float]]:
+    """Parse ``"a:70,b:20,c"`` into values and weights (1 when not given).
+
+    A part whose text after the last ``:`` is not a number is a plain value (URLs keep
+    working). A value that itself ends in ``:number``, such as the time ``08:30``, needs its
+    weight written out: ``08:30:1``. Raises ValueError on an empty list or a bad weight.
+    """
+    out: list[tuple[str, float]] = []
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        value, weight = part, 1.0
+        head, sep, tail = part.rpartition(":")
+        if sep and head.strip():
+            try:
+                weight = float(tail)
+            except ValueError:
+                pass
+            else:
+                value = head.strip()
+                if weight < 0:
+                    raise ValueError(f"Weight of {value} cannot be negative.")
+        out.append((value, weight))
+    if not out:
+        raise ValueError("Give at least one value.")
+    if not sum(w for _, w in out) > 0:
+        raise ValueError("At least one weight must be above 0.")
+    return out

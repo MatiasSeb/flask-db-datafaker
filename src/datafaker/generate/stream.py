@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import Engine, func, select
 
 from datafaker.db.introspect import TableInfo
-from datafaker.generate.generator import RowGenerator
+from datafaker.generate.generator import STATEFUL, RowGenerator
 from datafaker.generate.runner import insert_rows, reflect
 
 MAX_STREAMS = 20
@@ -61,14 +61,14 @@ class StreamJob:
 def resume_from_table(engine: Engine, info: TableInfo, generator: RowGenerator) -> None:
     """Continue the table's data instead of starting over.
 
-    Time series columns go on after their latest value and random walks after their last
-    value, per group for walks with ``group_by``. The latest rows are the ones with the
-    highest time series value or, without one, the highest single-column primary key.
+    Time series columns go on after their latest value; random walks, counters and machine
+    states after their last value, per group with ``group_by``. The latest rows are the ones
+    with the highest time series value or, without one, the highest single-column primary key.
     """
     generator.continuous = True
     table = reflect(engine, info.name)
     series = [p.column.name for p in generator.plans if p.strategy == "timeseries"]
-    walks = [p for p in generator.plans if p.strategy == "walk"]
+    walks = [p for p in generator.plans if p.strategy in STATEFUL]
     order = series[0] if series else (info.primary_key[0] if len(info.primary_key) == 1 else None)
     with engine.connect() as db:
         for name in series:
@@ -85,13 +85,14 @@ def resume_from_table(engine: Engine, info: TableInfo, generator: RowGenerator) 
             .order_by(table.c[order].desc())
             .limit(RESUME_SAMPLE)
         )
-        found: dict[Any, float] = {}
+        found: dict[Any, Any] = {}
         for row in db.execute(query).mappings():
             for plan in walks:
                 name, group = plan.column.name, generator.group_column(plan)
                 key = generator.walk_key(name, row[group]) if group else name
                 if key not in found and row[name] is not None:
-                    found[key] = float(row[name])
+                    value = row[name]
+                    found[key] = value if plan.strategy == "state" else float(value)
     generator._state.update(found)
 
 

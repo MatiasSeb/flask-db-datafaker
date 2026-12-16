@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import random
 import uuid
@@ -16,7 +17,7 @@ from faker import Faker
 
 from datafaker.db.introspect import Category, ColumnInfo
 from datafaker.generate.heuristics import ColumnPlan
-from datafaker.generate.strategies import FAKER_PROVIDERS
+from datafaker.generate.strategies import FAKER_PROVIDERS, weighted_values
 
 LOCALES: dict[str, str] = {
     "en_US": "English (US)",
@@ -32,6 +33,10 @@ LOCALES: dict[str, str] = {
 
 UNIQUE_RETRIES = 200
 DEFAULT_TIMEZONE = "UTC"
+# Strategies whose next value depends on the previous one; they may keep one per group.
+STATEFUL = frozenset({"walk", "counter", "state"})
+# Hours of a "cycle" are counted from a Monday at midnight, so a 168 hour period is a week.
+CYCLE_EPOCH = dt.datetime(2000, 1, 3)
 
 
 class GenerationError(ValueError):
@@ -104,6 +109,7 @@ class RowGenerator:
         self._run_base: dict[str, dt.datetime] = {}
         self._group_seed: int | None = None
         self._state: dict[Any, Any] = {}
+        self._hold: dict[Any, int] = {}  # rows left before a "state" column changes
         self._produced = 0
         self._run_start = 0
         for p in self.plans:
@@ -132,15 +138,22 @@ class RowGenerator:
 
     @staticmethod
     def group_column(plan: ColumnPlan) -> str:
-        """The column whose values each get their own signal (walk ``group_by``), or ''."""
-        if plan.strategy != "walk":
+        """The column whose values each get their own signal, meter or state, or ''."""
+        if plan.strategy not in STATEFUL:
             return ""
         return str(plan.params.get("group_by") or "").strip()
 
     @staticmethod
     def walk_key(name: str, group: Any) -> Any:
-        """Key of a walk's state: the column, or (column, group value) with ``group_by``."""
+        """Key of a column's state: the column, or (column, group value) with ``group_by``."""
         return (name, group) if group is not None else name
+
+    def _order(self, plan: ColumnPlan) -> int:
+        # Columns kept per group read their group's value and cycles read the row's time,
+        # so both come after the others.
+        if plan.strategy == "cycle":
+            return 2
+        return 1 if self.group_column(plan) else 0
 
     def rows(self, count: int, *, total: int | None = None) -> list[dict[str, Any]]:
         """Generate ``count`` rows. ``total`` is the full run size, used by time series."""
@@ -163,8 +176,7 @@ class RowGenerator:
         index = self._produced
         self._produced += 1
         row: dict[str, Any] = {}
-        # Walks kept per group read their group's value, so they come after the others.
-        ordered = sorted(self.plans, key=lambda p: bool(self.group_column(p)))
+        ordered = sorted(self.plans, key=self._order)
         for plan in ordered:
             col = plan.column
             if col.nullable and plan.null_pct and self.rng.randrange(100) < plan.null_pct:
@@ -234,12 +246,10 @@ class RowGenerator:
                 return round(self.rng.uniform(float(p["min"]), float(p["max"])), int(p["decimals"]))
             case "walk":
                 lo, hi, step = float(p["min"]), float(p["max"]), float(p["step"])
-                group = self.group_column(plan)
-                key = self.walk_key(name, row.get(group)) if group else name
+                key, rng = self._keyed(plan, row)
                 current = self._state.get(key)
                 if current is None:
                     # Each group starts from its own point, drawn from its own seed.
-                    rng = self._group_rng(name, row.get(group)) if group else self.rng
                     current = rng.uniform(lo + (hi - lo) * 0.3, lo + (hi - lo) * 0.7)
                 else:
                     current += self.rng.uniform(-step, step)
@@ -249,15 +259,43 @@ class RowGenerator:
                         current = lo + (lo - current)
                     current = min(max(current, lo), hi)
                 self._state[key] = current
+                if self._spike(p):  # a short excursion above max; the signal goes on as before
+                    return round(hi + (hi - lo) * self.rng.uniform(0.1, 0.5), int(p["decimals"]))
                 return round(current, int(p["decimals"]))
+            case "counter":
+                key, rng = self._keyed(plan, row)
+                current = self._state.get(key)
+                low, high = float(p["min_increase"]), float(p["max_increase"])
+                if current is None:
+                    current = float(p["start"])
+                    if key != name:  # meters of different groups do not all read the same
+                        current += rng.uniform(0, max(high, 1.0) * 1000)
+                else:
+                    current += self.rng.uniform(low, high)
+                self._state[key] = current
+                return round(current, int(p["decimals"]))
+            case "cycle":
+                return self._cycle(p, row)
+            case "normal":
+                mean, spread = float(p["mean"]), float(p["stddev"])
+                value = self.rng.gauss(mean, spread)
+                if self._spike(p):  # out of spec: beyond three standard deviations
+                    side = 1 if self.rng.random() < 0.5 else -1
+                    value = mean + side * spread * self.rng.uniform(3.5, 6)
+                return round(value, int(p["decimals"]))
+            case "state":
+                return self._machine_state(plan, row)
             case "sequence":
                 key = f"{name}:seq"
                 value = self._state.get(key, int(p["start"]))
                 self._state[key] = value + int(p["step"])
                 return value
             case "choice":
-                values = [v.strip() for v in str(p["values"]).split(",") if v.strip()]
-                return self.rng.choice(values)
+                options = weighted_values(p["values"])
+                values = [v for v, _ in options]
+                if len({w for _, w in options}) == 1:  # no weights: same draws as before
+                    return self.rng.choice(values)
+                return self.rng.choices(values, weights=[w for _, w in options])[0]
             case "boolean":
                 return self.rng.randrange(100) < int(p["true_pct"])
             case "recent":
@@ -285,6 +323,63 @@ class RowGenerator:
             case "bytes":
                 return self.rng.randbytes(int(p["size"]))
         raise GenerationError(f"Unknown strategy: {plan.strategy}")
+
+    def _keyed(self, plan: ColumnPlan, row: dict[str, Any]) -> tuple[Any, random.Random]:
+        """State key of a stateful column, and the generator to draw its starting point."""
+        name, group = plan.column.name, self.group_column(plan)
+        if not group:
+            return name, self.rng
+        return self.walk_key(name, row.get(group)), self._group_rng(name, row.get(group))
+
+    def _spike(self, p: dict[str, object]) -> bool:
+        pct = float(p.get("spike_pct") or 0)  # type: ignore[arg-type]
+        # Draw only when spikes are on, so plans without them keep their exact values.
+        return pct > 0 and self.rng.uniform(0, 100) < pct
+
+    def _cycle(self, p: dict[str, object], row: dict[str, Any]) -> float:
+        """A value that follows the time of day (or any period) of the row's time column."""
+        lo, hi = float(p["min"]), float(p["max"])  # type: ignore[arg-type]
+        series = [row.get(q.column.name) for q in self.plans if q.strategy == "timeseries"]
+        times = [v for v in [*series, *row.values()] if isinstance(v, dt.date)]
+        moment = times[0] if times else None
+        if moment is None:
+            moment = self.now
+        elif not isinstance(moment, dt.datetime):
+            moment = dt.datetime.combine(moment, dt.time(12))
+        hours = (moment.replace(tzinfo=None) - CYCLE_EPOCH).total_seconds() / 3600
+        period = float(p["period_hours"])  # type: ignore[arg-type]
+        angle = 2 * math.pi * (hours - float(p["peak_hour"])) / period  # type: ignore[arg-type]
+        if p.get("shape") == "daylight":
+            level = max(math.cos(angle), 0.0)  # positive for half the period around the peak
+        else:
+            level = (math.cos(angle) + 1) / 2
+        value = lo + (hi - lo) * level
+        noise = float(p["noise"])  # type: ignore[arg-type]
+        if noise and level > 0:
+            value += self.rng.uniform(-noise, noise)
+        return round(min(max(value, lo), hi), int(p["decimals"]))  # type: ignore[arg-type]
+
+    def _machine_state(self, plan: ColumnPlan, row: dict[str, Any]) -> str:
+        """Keep a state for a random number of rows (``avg_rows`` on average), then switch."""
+        options = weighted_values(plan.params["values"])
+        key, rng = self._keyed(plan, row)
+        current = self._state.get(key)
+        average = int(plan.params["avg_rows"])  # type: ignore[call-overload]
+        left = self._hold.get(key)
+        if current is not None and left is None:  # resumed from the table: keep it a while
+            left = self.rng.randint(1, max(2 * average - 1, 1))
+        if current is None or not left:
+            if current is None:
+                # The first state of each group is drawn from its own seed.
+                pool = options
+            else:
+                pool = [(v, w) for v, w in options if v != str(current)] or options
+                rng = self.rng
+            current = rng.choices([v for v, _ in pool], weights=[w for _, w in pool])[0]
+            left = rng.randint(1, max(2 * average - 1, 1))
+        self._state[key] = current
+        self._hold[key] = left - 1  # type: ignore[operator]
+        return str(current)
 
     def _group_rng(self, name: str, group: Any) -> random.Random:
         if self._group_seed is None:
@@ -325,13 +420,17 @@ def coerce(value: Any, col: ColumnInfo) -> Any:
     if cat is Category.TEXT:
         return json.dumps(value) if isinstance(value, dict) else str(value)
     if cat is Category.INTEGER:
-        return int(value)
+        return round(value) if isinstance(value, float) else int(value)
     if cat is Category.FLOAT:
         return float(value)
     if cat is Category.DECIMAL:
         scale = col.scale if col.scale is not None else 2
         quant = Decimal(1).scaleb(-scale)
-        return Decimal(str(value)).quantize(quant, rounding=ROUND_HALF_UP)
+        number = Decimal(str(value)).quantize(quant, rounding=ROUND_HALF_UP)
+        if col.precision is not None:  # spikes and wide spreads must still fit NUMERIC(p, s)
+            limit = Decimal(10) ** (col.precision - scale) - quant
+            number = min(max(number, -limit), limit)
+        return number
     if cat is Category.BOOLEAN:
         return bool(value)
     if cat is Category.DATE:

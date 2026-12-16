@@ -401,3 +401,23 @@ def test_walk_group_by_from_the_table_page(client, sqlite_db):
     assert b"Nothing has been written yet" in res.data
     res = client.post("/tables/readings", data=data | {"c2-group_by": "plant"})
     assert b"per plant" in res.data
+
+
+@pytest.mark.parametrize(
+    ("strategy", "fields", "label"),
+    [
+        ("counter", {"c3-max_increase": "4"}, b"Max increase per row"),
+        ("cycle", {"c2-shape": "daylight"}, b"Peak at hour"),
+        ("normal", {"c2-spike_pct": "5"}, b"% rows out of spec"),
+        ("state", {"c3-values": "1:80,0:20", "c3-group_by": "machine_id"}, b"Average rows"),
+    ],
+)
+def test_industrial_profiles_from_the_table_page(client, sqlite_db, strategy, fields, label):
+    _connect(client, sqlite_db)
+    client.post("/tables/machines", data={"rows": "3", "locale": "en_US", "insert": "1"})
+    # readings: id, machine_id, temperature (c2), rpm (c3)
+    column = "c3" if strategy in {"counter", "state"} else "c2"
+    data = {"rows": "20", "locale": "en_US", "preview": "1", f"{column}-strategy": strategy}
+    res = client.post("/tables/readings", data=data | fields)
+    assert label in res.data
+    assert b"Nothing has been written yet" in res.data

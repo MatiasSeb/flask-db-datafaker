@@ -262,3 +262,150 @@ def test_columns_that_store_a_zone_get_aware_times():
     assert row["at"].tzinfo == ZoneInfo("America/Santiago")
     utc_now = dt.datetime.now(dt.UTC)
     assert abs((row["at"] - utc_now).total_seconds()) < 5
+
+
+# -- industrial profiles -----------------------------------------------------------
+
+
+def test_counter_only_goes_up_and_keeps_one_meter_per_group():
+    plans = [
+        plan(col("machine_id", Category.INTEGER), "choice", values="1,2,3"),
+        plan(
+            col("kwh", Category.FLOAT),
+            "counter",
+            start=100,
+            min_increase=0.5,
+            max_increase=2,
+            group_by="machine_id",
+        ),
+    ]
+    series = by_group(RowGenerator(plans, seed=4).rows(600), "kwh")
+    assert set(series) == {1, 2, 3}
+    for values in series.values():
+        steps = [b - a for a, b in zip(values, values[1:], strict=False)]
+        assert all(0.5 - 1e-6 <= s <= 2 + 1e-6 for s in steps)
+        assert values[0] >= 100
+    assert len({values[0] for values in series.values()}) == 3
+
+
+def test_counter_without_group_starts_at_start():
+    p = plan(col("pieces", Category.INTEGER), "counter", start=10, max_increase=3, decimals=0)
+    values = [r["pieces"] for r in RowGenerator([p], seed=1).rows(50)]
+    assert values[0] == 10 and values == sorted(values)
+    assert all(isinstance(v, int) for v in values)
+
+
+def test_cycle_follows_the_time_column():
+    start = dt.datetime(2026, 6, 1, 0, 0)
+    plans = [
+        plan(col("solar", Category.FLOAT), "cycle", max=1000, shape="daylight", peak_hour=12),
+        plan(col("air_temp", Category.FLOAT), "cycle", min=5, max=25, peak_hour=15),
+        plan(col("at", Category.DATETIME), "timeseries", interval=3600),
+    ]
+    rows = RowGenerator(plans, seed=1, now=start + dt.timedelta(hours=23)).rows(24)
+    by_hour = {r["at"].hour: r for r in rows}
+    assert by_hour[12]["solar"] == 1000 and by_hour[0]["solar"] == 0 and by_hour[21]["solar"] == 0
+    assert 0 < by_hour[9]["solar"] < 1000
+    assert by_hour[15]["air_temp"] == 25 and by_hour[3]["air_temp"] == 5
+    assert all(5 <= r["air_temp"] <= 25 for r in rows)
+
+
+def test_cycle_noise_stays_inside_the_range_and_weekly_period():
+    monday_noon = dt.datetime(2026, 12, 14, 12)  # a Monday
+    p = plan(
+        col("traffic", Category.FLOAT), "cycle", min=0, max=100, period_hours=168, peak_hour=12
+    )
+    assert RowGenerator([p], seed=1, now=monday_noon).rows(1)[0]["traffic"] == 100
+    thursday = monday_noon + dt.timedelta(days=3, hours=12)  # half a week later: the low
+    assert RowGenerator([p], seed=1, now=thursday).rows(1)[0]["traffic"] == 0
+    noisy = plan(col("v", Category.FLOAT), "cycle", min=0, max=10, noise=5)
+    assert all(0 <= r["v"] <= 10 for r in RowGenerator([noisy], seed=2).rows(500))
+
+
+def test_normal_measurements_cluster_around_the_target():
+    p = plan(col("thickness", Category.FLOAT), "normal", mean=25, stddev=0.3, decimals=3)
+    values = [r["thickness"] for r in RowGenerator([p], seed=5).rows(2000)]
+    mean = sum(values) / len(values)
+    assert abs(mean - 25) < 0.05
+    assert sum(abs(v - 25) <= 0.9 for v in values) / len(values) > 0.99  # within 3 sigma
+
+
+def test_spikes_leave_the_range_and_the_signal_goes_on():
+    walk = plan(col("temp", Category.FLOAT), "walk", min=20, max=80, step=1, spike_pct=10)
+    values = [r["temp"] for r in RowGenerator([walk], seed=3).rows(1000)]
+    spikes = [v for v in values if v > 80]
+    assert 50 < len(spikes) < 160
+    assert all(v <= 80 + 60 * 0.5 + 0.01 for v in spikes)
+    normal = [v for v in values if v <= 80]
+    assert min(normal) >= 20
+    out_of_spec = plan(col("d", Category.FLOAT), "normal", mean=10, stddev=1, spike_pct=5)
+    rows = RowGenerator([out_of_spec], seed=3).rows(1000)
+    assert 20 < sum(abs(r["d"] - 10) > 3.4 for r in rows) < 90
+
+
+def test_plans_without_spikes_keep_their_values():
+    p = plan(col("temp", Category.FLOAT), "walk", min=0, max=100, step=2)
+    legacy = ColumnPlan(p.column, "walk", {k: v for k, v in p.params.items() if k != "spike_pct"})
+    assert RowGenerator([legacy], seed=3).rows(30) == RowGenerator([p], seed=3).rows(30)
+
+
+def test_spikes_still_fit_a_numeric_column():
+    c = col("temp", Category.DECIMAL, precision=4, scale=1)
+    p = plan(c, "walk", min=900, max=999.9, step=5, decimals=1, spike_pct=50)
+    values = [r["temp"] for r in RowGenerator([p], seed=1).rows(200)]
+    assert max(values) == Decimal("999.9")
+
+
+def test_machine_state_lasts_a_while_per_group():
+    plans = [
+        plan(col("machine_id", Category.INTEGER), "choice", values="1,2"),
+        plan(
+            col("status", Category.STRING, length=20),
+            "state",
+            values="running:70,idle:20,fault:10",
+            avg_rows=10,
+            group_by="machine_id",
+        ),
+    ]
+    rows = RowGenerator(plans, seed=2).rows(2000)
+    for values in by_group(rows, "status").values():
+        assert set(values) <= {"running", "idle", "fault"}
+        changes = sum(a != b for a, b in zip(values, values[1:], strict=False))
+        assert len(values) / 20 < changes < len(values) / 5  # about one change every 10 rows
+        runs = "".join(v[0] for v in values)
+        assert runs.count("r") > runs.count("f")  # weights are respected
+
+
+def test_machine_state_codes_in_an_integer_column():
+    p = plan(col("state", Category.INTEGER), "state", values="1:70,0:20,2:10", avg_rows=3)
+    values = {r["state"] for r in RowGenerator([p], seed=1).rows(300)}
+    assert values == {0, 1, 2}
+
+
+def test_weighted_choice_and_values_with_colons():
+    p = plan(col("grade", Category.STRING, length=10), "choice", values="A:90,B:10")
+    values = [r["grade"] for r in RowGenerator([p], seed=1).rows(1000)]
+    assert 850 < values.count("A") < 950
+    url = plan(col("u", Category.STRING, length=40), "choice", values="http://a,08:30:1")
+    assert {r["u"] for r in RowGenerator([url], seed=1).rows(50)} == {"http://a", "08:30"}
+
+
+@pytest.mark.parametrize(
+    ("strategy", "raw", "message"),
+    [
+        ("counter", {"min_increase": "3", "max_increase": "1"}, "Increases"),
+        ("counter", {"min_increase": "-1"}, "Increases"),
+        ("cycle", {"period_hours": "0"}, "Period"),
+        ("cycle", {"noise": "-1"}, "Noise"),
+        ("cycle", {"shape": "square"}, "Unknown shape"),
+        ("normal", {"stddev": "-2"}, "Spread"),
+        ("walk", {"spike_pct": "120"}, "spikes"),
+        ("state", {"avg_rows": "0"}, "at least 1"),
+        ("state", {"values": " , "}, "at least one value"),
+        ("choice", {"values": "a:-1,b"}, "cannot be negative"),
+        ("choice", {"values": "a:0,b:0"}, "above 0"),
+    ],
+)
+def test_new_settings_are_validated(strategy, raw, message):
+    with pytest.raises(ValueError, match=message):
+        parse_params(strategy, raw)
