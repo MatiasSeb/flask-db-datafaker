@@ -17,7 +17,8 @@ from datafaker.db.introspect import describe_table, list_tables
 from datafaker.db.schema import clone_schema
 from datafaker.generate.export import order_by_dependencies
 from datafaker.generate.generator import GenerationError
-from datafaker.generate.planfile import PlanFile, plans_or_suggestions
+from datafaker.generate.planfile import PlanFile, plans_or_suggestions, quality_or_overrides
+from datafaker.generate.quality import quality_report
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 
 
@@ -27,6 +28,7 @@ class SandboxResult:
     tables: list[str]
     rows: dict[str, int]
     skipped: list[str] = field(default_factory=list)  # parts of the schema not copied
+    quality: list[str] = field(default_factory=list)  # data quality problems added or left out
 
 
 def new_sqlite_url(path: str | Path) -> URL:
@@ -49,8 +51,13 @@ def create_sandbox(
     locale: str = "en_US",
     plan: PlanFile | None = None,
     timezone: str | None = None,
+    quality_overrides: dict[str, float | None] | None = None,
 ) -> SandboxResult:
-    """``rows`` per table, unless ``plan`` sets another number for a table."""
+    """``rows`` per table, unless ``plan`` sets another number for a table.
+
+    Data quality problems come from the plan's ``quality`` tables, with the table wide
+    rates of ``quality_overrides`` (e.g. ``{"null_pct": 2}``) on top for every table.
+    """
     if not 0 <= rows <= MAX_ROWS:
         raise GenerationError(f"Rows must be between 0 and {MAX_ROWS:,}.")
     if target_url.render_as_string() == source.url.render_as_string():
@@ -69,6 +76,10 @@ def create_sandbox(
     # built before the copy exists, so a mistake in a plan file leaves nothing behind.
     infos = {name: describe_table(source, name) for name in ordered}
     plans = {name: plans_or_suggestions(plan, info) for name, info in infos.items()}
+    quality = {
+        name: quality_or_overrides(plan, info, quality_overrides) for name, info in infos.items()
+    }
+    notes: list[str] = []
 
     target = make_engine(target_url)
     try:
@@ -89,10 +100,14 @@ def create_sandbox(
                 seed=None if seed is None else seed + i,
                 locale=locale,
                 timezone=timezone,
+                quality=quality[name],
             )
             counts[name] = insert_rows(
                 target, info, gen, per_table[name], table=copy.metadata.tables[name]
             ).inserted
+            notes += quality_report(gen.quality, name)
     finally:
         target.dispose()
-    return SandboxResult(url=target_url, tables=ordered, rows=counts, skipped=copy.skipped)
+    return SandboxResult(
+        url=target_url, tables=ordered, rows=counts, skipped=copy.skipped, quality=notes
+    )

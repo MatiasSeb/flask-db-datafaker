@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Data quality issues on purpose, to test pipelines and validations: duplicate rows, nulls, out of range values and invalid formats, in percent. Use `--inject-duplicates`, `--inject-nulls`, `--inject-out-of-range` and `--inject-invalid` on `fill`, `stream`, `export` and `sandbox`, a `[tables.<name>.quality]` table in a plan file (per table, or per column under `columns`), or **Data quality issues** in the web UI. Problems a database would refuse (NOT NULL, types, keys, foreign keys, CHECK constraints) are left out of inserts and SQL or SQLite exports and listed; CSV, JSON and Parquet exports take them all. With a seed, the clean data stays the same.
+
 ## 1.3.0
 
 **Upgrading:** decimals written to integer columns are now rounded instead of truncated, so the same seed can give values that differ by 1 there. Some column names now get a different suggestion (e.g. `ambient_temperature` a daily cycle instead of a random walk, `machine_status` a machine state); write the old strategy in a plan file to keep it. Otherwise, plans that do not use the new settings give the same data as before.

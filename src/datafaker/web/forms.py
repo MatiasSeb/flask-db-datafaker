@@ -7,6 +7,7 @@ from flask_wtf.file import FileField
 from wtforms import (
     BooleanField,
     FloatField,
+    HiddenField,
     IntegerField,
     PasswordField,
     SelectField,
@@ -59,7 +60,30 @@ class EmptyForm(FlaskForm):
     submit = SubmitField("Submit")
 
 
-class GenerateForm(FlaskForm):
+def _pct(label: str, description: str) -> FloatField:
+    return FloatField(
+        label,
+        validators=[Optional(), NumberRange(min=0, max=100)],
+        description=description,
+    )
+
+
+class QualityFields:
+    """Table wide data quality problems, in percent (see datafaker.generate.quality)."""
+
+    duplicate_pct = _pct("% duplicate rows", "Rows that repeat an earlier row.")
+    null_pct = _pct("% nulls", "Empty values, in every column but the primary key.")
+    out_of_range_pct = _pct("% out of range", "Beyond min and max, or dates in the future.")
+    invalid_pct = _pct("% invalid format", "' text ', N/A, wrong case, 12,5 or 31/12/2026.")
+
+    def quality_rates(self) -> dict[str, float | None]:
+        return {
+            key: getattr(self, key).data
+            for key in ("duplicate_pct", "null_pct", "out_of_range_pct", "invalid_pct")
+        }
+
+
+class GenerateForm(QualityFields, FlaskForm):
     rows = IntegerField(
         "Rows", default=100, validators=[DataRequired(), NumberRange(min=1, max=1_000_000)]
     )
@@ -88,9 +112,11 @@ class GenerateForm(FlaskForm):
     )
     download_plan = SubmitField("Download plan")
     load_plan = SubmitField("Load plan")
+    # Per column data quality settings of a loaded plan file (JSON), kept across previews.
+    quality_columns = HiddenField()
 
 
-class ExportForm(FlaskForm):
+class ExportForm(QualityFields, FlaskForm):
     seed = IntegerField(
         "Seed",
         validators=[Optional(), NumberRange(min=0, max=2**32 - 1)],

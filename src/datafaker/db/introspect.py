@@ -187,6 +187,29 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
     return TableInfo(name=table, columns=columns, primary_key=pk_cols, foreign_keys=fks)
 
 
+def constrained_columns(engine: Engine, info: TableInfo) -> tuple[frozenset[str], frozenset[str]]:
+    """Columns named in a CHECK constraint, and columns of composite unique keys.
+
+    Composite keys are a composite primary key, unique constraints and unique indexes on
+    more than one column: a copy of a row must not repeat them.
+    """
+    insp = inspect(engine)
+    clauses = _check_clauses(engine, insp, info.name)
+    checked = {
+        c.name
+        for c in info.columns
+        if any(re.search(rf"(?<![\w$]){re.escape(c.name)}(?![\w$])", cl, re.I) for cl in clauses)
+    }
+    composite: set[str] = set(info.primary_key) if len(info.primary_key) > 1 else set()
+    groups = [uc["column_names"] for uc in unique_constraints(insp, info.name)]
+    groups += [ix["column_names"] for ix in insp.get_indexes(info.name) if ix.get("unique")]
+    for names in groups:
+        names = [n for n in names if n]
+        if len(names) > 1:
+            composite.update(names)
+    return frozenset(checked), frozenset(composite)
+
+
 _JSON_VALID = re.compile(r"json_valid\(\s*`?([^`)\s]+)`?\s*\)", re.IGNORECASE)
 
 

@@ -27,6 +27,16 @@
       {{ field(form.seed, inputmode="numeric") }}
       {{ field(form.locale) }}
     </div>
+    <div>
+      <h2 class="card-title">Data quality issues</h2>
+      <p class="muted">Optional, in percent of values, for every table. CSV, JSON and Parquet files take every problem; SQL and SQLite files leave out the ones a database would refuse.</p>
+    </div>
+    <div class="row4">
+      {{ field(form.duplicate_pct, inputmode="decimal") }}
+      {{ field(form.null_pct, inputmode="decimal") }}
+      {{ field(form.out_of_range_pct, inputmode="decimal") }}
+      {{ field(form.invalid_pct, inputmode="decimal") }}
+    </div>
     <div class="actions">{{ form.submit(class="primary") }}</div>
   </div>
   {% else %}

@@ -21,7 +21,14 @@ from datafaker.db.engines import ENGINES, build_sqlite_url, make_engine
 from datafaker.db.introspect import describe_table, list_tables
 from datafaker.generate.export import ExportFormat, TableRequest, export
 from datafaker.generate.generator import LOCALES, GenerationError
-from datafaker.generate.planfile import PlanFile, dump_plan, load_plan, plans_or_suggestions
+from datafaker.generate.planfile import (
+    PlanFile,
+    dump_plan,
+    load_plan,
+    plans_or_suggestions,
+    quality_or_overrides,
+)
+from datafaker.generate.quality import quality_report
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.stream import StreamError, StreamJob, run_stream
@@ -40,6 +47,23 @@ PLAN_HELP = (
 DEFAULT_ROWS = 100
 DEFAULT_LOCALE = "en_US"
 COMMANDS = {"serve", "tables", "plan", "fill", "stream", "export", "sandbox"}
+# --inject-* options: table wide data quality problems, in percent of values (or rows).
+INJECT_OPTIONS = {
+    "nulls": ("null_pct", "NULL values, even in NOT NULL columns when exporting to a file"),
+    "duplicates": ("duplicate_pct", "rows that repeat an earlier row"),
+    "out-of-range": ("out_of_range_pct", "values outside the column's usual range"),
+    "invalid": ("invalid_pct", "values in the wrong format, e.g. ' text ', N/A, 12,5"),
+}
+
+
+def percent(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not 0 <= value <= 100:
+        raise argparse.ArgumentTypeError("must be between 0 and 100")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,6 +115,15 @@ def build_parser() -> argparse.ArgumentParser:
             help="Zone of generated times: UTC, local or e.g. America/Santiago "
             "(default: DATAFAKER_TIMEZONE, else UTC).",
         )
+        dirty = p.add_argument_group(
+            "data quality issues",
+            "Add problems on purpose, to test pipelines and validations. Percent of values "
+            "(of rows for duplicates), for every column but the primary key; they replace the "
+            "plan file's table wide values. Problems the database would refuse are left out "
+            "and listed; CSV, JSON and Parquet exports take them all.",
+        )
+        for name, (_, help_text) in INJECT_OPTIONS.items():
+            dirty.add_argument(f"--inject-{name}", type=percent, metavar="PCT", help=help_text)
 
     def add_generation_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("table", help="Table to fill.")
@@ -229,6 +262,22 @@ def timezone_for(args: argparse.Namespace, plan: PlanFile | None) -> str | None:
     return getattr(args, "timezone", None) or (plan.timezone if plan else None)
 
 
+def injected(args: argparse.Namespace) -> dict[str, float | None]:
+    """Table wide data quality rates from the --inject-* options."""
+    return {
+        key: getattr(args, "inject_" + name.replace("-", "_"), None)
+        for name, (key, _) in INJECT_OPTIONS.items()
+    }
+
+
+def print_quality(lines: Iterable[str]) -> None:
+    lines = list(lines)
+    if lines:
+        print("Data quality issues:")
+        for line in lines:
+            print(f"  - {line}")
+
+
 def rows_for(args: argparse.Namespace, plan: PlanFile | None, table: str) -> int:
     if args.rows is not None:
         return args.rows
@@ -273,6 +322,7 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
         timezone=timezone_for(args, plan),
         # An explicit --rows applies to every table, over the plan's row counts.
         plan=_without_rows(plan) if plan and args.rows is not None else plan,
+        quality_overrides=injected(args),
     )
     print(
         f"Sandbox ready with {len(result.tables)} table(s), {_rows_summary(result.rows.values())}."
@@ -281,6 +331,7 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
         print("Not copied:")
         for note in result.skipped:
             print(f"  - {note}")
+    print_quality(result.quality)
     print(f"Use it with: DATAFAKER_URL='{result.url.render_as_string(hide_password=True)}'")
     return 0
 
@@ -309,12 +360,17 @@ def cmd_export(args: argparse.Namespace) -> int:
         names = list(plan.tables)
     if not names:
         raise ValueError("Name at least one table, use --all, or give a --plan with tables.")
-    requests = [
-        TableRequest(
-            n, rows_for(args, plan, n), plans_or_suggestions(plan, describe_table(engine, n))
+    requests = []
+    for n in names:
+        info = describe_table(engine, n)
+        requests.append(
+            TableRequest(
+                n,
+                rows_for(args, plan, n),
+                plans_or_suggestions(plan, info),
+                quality_or_overrides(plan, info, injected(args)),
+            )
         )
-        for n in names
-    ]
     file = export(
         engine,
         requests,
@@ -327,6 +383,7 @@ def cmd_export(args: argparse.Namespace) -> int:
     out.write_bytes(file.content)
     summary = _rows_summary(r.rows for r in requests)
     print(f"Wrote {len(names)} table(s), {summary}, to {out}.")
+    print_quality(file.notes)
     return 0
 
 
@@ -358,10 +415,17 @@ def cmd_fill(args: argparse.Namespace) -> int:
     info = describe_table(engine, args.table)
     plans = plans_or_suggestions(plan, info)
     generator = build_generator(
-        engine, info, plans, seed=seed, locale=locale, timezone=timezone_for(args, plan)
+        engine,
+        info,
+        plans,
+        seed=seed,
+        locale=locale,
+        timezone=timezone_for(args, plan),
+        quality=quality_or_overrides(plan, info, injected(args)),
     )
     result = insert_rows(engine, info, generator, rows, batch_size=args.batch_size)
     print(f"Inserted {result.inserted:,} rows into {result.table}.")
+    print_quality(quality_report(generator.quality))
     return 0
 
 
@@ -376,7 +440,13 @@ def cmd_stream(args: argparse.Namespace) -> int:
     info = describe_table(engine, args.table)
     plans = plans_or_suggestions(plan, info)
     generator = build_generator(
-        engine, info, plans, seed=seed, locale=locale, timezone=timezone_for(args, plan)
+        engine,
+        info,
+        plans,
+        seed=seed,
+        locale=locale,
+        timezone=timezone_for(args, plan),
+        quality=quality_or_overrides(plan, info, injected(args)),
     )
     job = StreamJob(
         id="cli",
@@ -400,6 +470,7 @@ def cmd_stream(args: argparse.Namespace) -> int:
         job._stop.set()
         worker.join()
     print(f"Inserted {job.inserted:,} rows in {job.ticks} ticks.")
+    print_quality(quality_report(generator.quality))
     if job.status == "failed":
         return fail(job.error or "stream failed")
     return 0

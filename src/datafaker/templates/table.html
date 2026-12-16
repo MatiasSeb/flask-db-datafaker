@@ -79,6 +79,20 @@
 
   <div class="card run">
     <div>
+      <h2 class="card-title">Data quality issues</h2>
+      <p class="muted">Add problems on purpose to test pipelines and validations, in percent of values. They apply to the preview, inserts, streams and downloads. Problems the database would refuse (NULL in NOT NULL, text in number columns, broken keys or CHECKs) are left out of inserts and SQL or SQLite files; CSV, JSON and Parquet files take them all.</p>
+    </div>
+    <div class="row4">
+      {{ field(form.duplicate_pct, inputmode="decimal") }}
+      {{ field(form.null_pct, inputmode="decimal") }}
+      {{ field(form.out_of_range_pct, inputmode="decimal") }}
+      {{ field(form.invalid_pct, inputmode="decimal") }}
+    </div>
+    {{ form.quality_columns() }}
+  </div>
+
+  <div class="card run">
+    <div>
       <h2 class="card-title">Download instead</h2>
       <p class="muted">Generate the same rows into a file. The database is only read.</p>
     </div>
@@ -116,6 +130,9 @@
 {% if preview is not none %}
   <h2>Preview</h2>
   <p class="muted">First {{ preview|length }} of {{ '{:,}'.format(form.rows.data) }} rows. Nothing has been written yet.</p>
+  {% if quality_lines %}
+    <ul class="muted">{% for line in quality_lines %}<li>Data quality: {{ line }}</li>{% endfor %}</ul>
+  {% endif %}
   <div class="table-wrap">
     <table class="grid">
       <thead><tr>{% for name in preview_columns %}<th>{{ name }}</th>{% endfor %}</tr></thead>

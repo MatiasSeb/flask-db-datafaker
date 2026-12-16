@@ -17,6 +17,7 @@ from faker import Faker
 
 from datafaker.db.introspect import Category, ColumnInfo
 from datafaker.generate.heuristics import ColumnPlan
+from datafaker.generate.quality import QualityError, QualityInjector, QualitySettings, Target
 from datafaker.generate.strategies import FAKER_PROVIDERS, weighted_values
 
 LOCALES: dict[str, str] = {
@@ -86,6 +87,10 @@ class RowGenerator:
         existing_unique: dict[str, set[Any]] | None = None,
         now: dt.datetime | None = None,
         timezone: str | None = None,
+        quality: QualitySettings | None = None,
+        target: Target = Target.DATABASE,
+        checked: frozenset[str] = frozenset(),
+        keep_fresh: frozenset[str] = frozenset(),
     ) -> None:
         if locale not in LOCALES:
             raise GenerationError(f"Unsupported locale: {locale}")
@@ -119,6 +124,21 @@ class RowGenerator:
                     f"Column {p.column.name} references {p.column.foreign_key}, "
                     "which has no rows yet. Fill that table first."
                 )
+        # Data quality problems on top of the plan, from their own random generator.
+        self.quality: QualityInjector | None = None
+        if quality is not None and not quality.is_empty():
+            try:
+                self.quality = QualityInjector(
+                    quality,
+                    self.plans,
+                    target=target,
+                    seed=seed,
+                    checked=checked,
+                    keep_fresh=keep_fresh,
+                    fk_values=self.fk_values,
+                )
+            except QualityError as exc:
+                raise GenerationError(str(exc)) from None
         generated = set(self.columns)
         for p in self.plans:
             group = self.group_column(p)
@@ -160,7 +180,10 @@ class RowGenerator:
         if total is None:
             total = count
             self._run_start = self._produced
-        return [self._row(total) for _ in range(count)]
+        rows = [self._row(total) for _ in range(count)]
+        if self.quality is not None and self.quality.active:
+            self.quality.apply(rows, now=self.now)
+        return rows
 
     def iter_batches(self, count: int, batch_size: int) -> Iterator[list[dict[str, Any]]]:
         self._run_start = self._produced  # time series positions restart for each run
