@@ -3,7 +3,7 @@
 {% block title %}Sandbox · datafaker{% endblock %}
 {% block content %}
 <h1>Create a sandbox</h1>
-<p class="muted">Copies the structure of the chosen tables (columns, keys, foreign keys) into a new SQLite file and fills it with fake data. Your database is only read. Point your dashboard or app at the sandbox and delete the file when you are done.</p>
+<p class="muted">Copies the structure of the chosen tables (columns, keys, foreign keys, indexes) into a new SQLite file and fills it with fake data. Your database is only read. Point your dashboard or app at the sandbox and delete the file when you are done.</p>
 <form method="post" novalidate>
   {{ form.csrf_token }}
   {% if tables %}

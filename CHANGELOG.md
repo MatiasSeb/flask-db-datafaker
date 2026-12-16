@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sandbox and SQLite export copy indexes on plain columns and composite unique keys. CHECK constraints are copied when the sandbox uses the same engine as the source. The CLI and the web UI list what was not copied (checks for another engine, expression indexes).
+
 ## 1.1.0
 
 - Web UI: **Plan file** on a table page downloads the column settings, rows, seed and language as a plan file, and loads one back.

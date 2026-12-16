@@ -266,6 +266,10 @@ def cmd_sandbox(args: argparse.Namespace) -> int:
     print(
         f"Sandbox ready with {len(result.tables)} table(s), {_rows_summary(result.rows.values())}."
     )
+    if result.skipped:
+        print("Not copied:")
+        for note in result.skipped:
+            print(f"  - {note}")
     print(f"Use it with: DATAFAKER_URL='{result.url.render_as_string(hide_password=True)}'")
     return 0
 
