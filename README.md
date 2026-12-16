@@ -21,7 +21,7 @@ Fill parent tables before child tables, so foreign keys have something to point 
 
 ### Not writing to your database
 
-If you don't want datafaker to touch your data, tick **Read-only** when connecting. The app then only offers to export: on PostgreSQL and MySQL the session itself is read-only and SQLite is opened read-only; on Oracle and SQL Server datafaker refuses writes on its side, so use a database user with read-only grants there.
+If you don't want datafaker to touch your data, tick **Read-only** when connecting. The app then only offers to export: on PostgreSQL and MySQL the session itself is read-only, on Oracle every transaction is opened read-only and SQLite is opened read-only; SQL Server has no such switch, so there datafaker refuses writes on its side and a database user with read-only grants is safer.
 
 ![The Export page: pick tables, rows and format](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/export.png)
 

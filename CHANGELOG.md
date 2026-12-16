@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read-only connections to Oracle are enforced by the database: every transaction is opened with `SET TRANSACTION READ ONLY`, so any write fails with ORA-01456 even outside datafaker's own checks. SQL Server is now the only engine where the app alone refuses writes.
+
 ## 1.2.0
 
 **Upgrading:** generated times are now in UTC. To keep the previous behavior (the computer's local time), pass `--timezone local` or set `DATAFAKER_TIMEZONE=local`.

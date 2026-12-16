@@ -100,18 +100,25 @@ def build_sqlite_url(path: str | Path, *, read_only: bool = False) -> URL:
 
 
 # Session statements that make the database itself refuse writes, where the engine has one.
-# Oracle and SQL Server have no session-wide switch; there the app refuses writes instead.
 READ_ONLY_SESSION_SQL = {
     "postgresql": "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
     "mysql": "SET SESSION TRANSACTION READ ONLY",
     "mariadb": "SET SESSION TRANSACTION READ ONLY",
 }
+# Oracle has no session-wide switch, but each transaction can be opened read-only: any INSERT,
+# UPDATE, DELETE or SELECT ... FOR UPDATE then fails with ORA-01456.
+# SQL Server has neither, so there the app refuses writes itself.
+READ_ONLY_TRANSACTION_SQL = {
+    "oracle": "SET TRANSACTION READ ONLY",
+}
 
 
 def database_enforces_read_only(url: URL) -> bool:
     backend = url.get_backend_name()
-    return backend in READ_ONLY_SESSION_SQL or (
-        backend == "sqlite" and url.query.get("mode") == "ro"
+    return (
+        backend in READ_ONLY_SESSION_SQL
+        or backend in READ_ONLY_TRANSACTION_SQL
+        or (backend == "sqlite" and url.query.get("mode") == "ro")
     )
 
 
@@ -144,5 +151,14 @@ def make_engine(url: URL, connect_timeout: int = 5, *, read_only: bool = False) 
                 cur.execute(statement)
             finally:
                 cur.close()
+
+    per_transaction = READ_ONLY_TRANSACTION_SQL.get(backend)
+    if read_only and per_transaction:
+
+        @event.listens_for(engine, "begin")
+        def _begin_read_only(conn) -> None:
+            # Must be the first statement of every transaction; SQLAlchemy begins one per
+            # connect()/begin() block, and commit or rollback ends it.
+            conn.exec_driver_sql(per_transaction)
 
     return engine
