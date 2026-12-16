@@ -45,8 +45,15 @@
                       <option value="{{ value }}"{% if value == plan.params.get(p.key) %} selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                   </select>
+                {% elif p.kind == 'column' %}
+                  <select name="c{{ i }}-{{ p.key }}">
+                    <option value="">{{ 'Choose a column' if p.key == 'source' else 'None' }}</option>
+                    {% for other in table.columns if other.name != c.name %}
+                      <option value="{{ other.name }}"{% if other.name == plan.params.get(p.key) %} selected{% endif %}>{{ other.name }}</option>
+                    {% endfor %}
+                  </select>
                 {% else %}
-                  <input name="c{{ i }}-{{ p.key }}" value="{{ plan.params.get(p.key, '') }}"
+                  <input name="c{{ i }}-{{ p.key }}" value="{{ '' if plan.params.get(p.key) is none else plan.params.get(p.key) }}"
                          {% if p.kind in ['int', 'float'] %}inputmode="decimal" class="num"{% endif %}>
                 {% endif %}
               </label>

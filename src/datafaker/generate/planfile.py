@@ -312,7 +312,10 @@ def dump_plans(
                 f"[tables.{_key(info.name)}.columns.{_key(col.name)}]  # " + ", ".join(notes),
             ]
             lines.append(f"strategy = {_toml(plan.strategy)}")
-            lines += [f"{_key(k)} = {_toml(v)}" for k, v in plan.params.items()]
+            lines += [
+                f"{_key(k)} = {_toml(v)}" if v is not None else f"# {_key(k)} =   (not set)"
+                for k, v in plan.params.items()
+            ]
             if col.nullable and plan.strategy not in {"db_default", "null"}:
                 lines.append(f"null_pct = {plan.null_pct}")
     return "\n".join(lines) + "\n"

@@ -12,7 +12,7 @@ from datafaker.db.introspect import TableInfo
 from datafaker.generate.generator import GenerationError, RowGenerator
 from datafaker.generate.heuristics import ColumnPlan
 
-FK_SAMPLE_LIMIT = 10_000
+FK_SAMPLE_LIMIT = 10_000  # parent keys read per foreign key column
 UNIQUE_SAMPLE_LIMIT = 200_000
 MAX_ROWS = 1_000_000
 
@@ -45,6 +45,7 @@ def build_generator(
     fk_values_override = fk_values_override or {}
     table = reflect(engine, info.name)
     fk_values: dict[str, list[Any]] = {}
+    fk_counts: dict[str, dict[Any, int]] = {}
     existing_unique: dict[str, set[Any]] = {}
 
     with engine.connect() as db:
@@ -62,6 +63,13 @@ def build_generator(
                     .limit(FK_SAMPLE_LIMIT)
                 )
                 fk_values[col.name] = [r[0] for r in rows]
+                if plan.params.get("min_per_parent") or plan.params.get("max_per_parent"):
+                    # Rows already in this table count toward each parent's min and max.
+                    column = table.c[col.name]
+                    counted = db.execute(
+                        select(column, func.count()).where(column.is_not(None)).group_by(column)
+                    )
+                    fk_counts[col.name] = {r[0]: int(r[1]) for r in counted}
             if plan.strategy == "db_default" or not col.unique:
                 continue
             column = table.c[col.name]
@@ -81,6 +89,7 @@ def build_generator(
         fk_values=fk_values,
         existing_unique=existing_unique,
         timezone=timezone,
+        fk_counts=fk_counts,
     )
 
 

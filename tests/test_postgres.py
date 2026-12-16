@@ -4,6 +4,7 @@ import os
 import uuid
 
 import pytest
+from servers import check_rows_per_parent
 from sqlalchemy import URL, inspect, make_url, text
 from sqlalchemy.exc import DBAPIError
 
@@ -190,3 +191,8 @@ def test_stream_continues_after_timestamptz_history(pg):
             .all()
         )
     assert len(times) == 10 and times == sorted(times)
+
+
+def test_rows_per_parent_counts_rows_in_the_table(pg):
+    _, engine, _ = pg
+    check_rows_per_parent(engine, "plants", "devices")

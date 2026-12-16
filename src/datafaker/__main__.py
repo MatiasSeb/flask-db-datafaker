@@ -348,7 +348,7 @@ def cmd_tables(args: argparse.Namespace) -> int:
     width = max(len(c.name) for c in info.columns)
     for plan in plans_or_suggestions(read_plan(args), info):
         col = plan.column
-        detail = ", ".join(f"{k}={v}" for k, v in plan.params.items())
+        detail = ", ".join(f"{k}={v}" for k, v in plan.params.items() if v is not None)
         if plan.null_pct:
             detail = f"{detail}, {plan.null_pct}% NULL" if detail else f"{plan.null_pct}% NULL"
         suffix = f" ({detail})" if detail else ""

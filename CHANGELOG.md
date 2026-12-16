@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Streams can publish to Kafka or MQTT instead of inserting into the table, to simulate live telemetry: `datafaker stream readings --to kafka://localhost:9092/telemetry`, `stream_to` in a plan file, or **Send to** on a table page (also on read-only connections, since the table is only read). Each row is one JSON message; `{column}` in a topic takes the row's value (`mqtt://localhost/plant/{machine_id}`), Kafka's `key=column` sets the message key, and MQTT takes `qos`, `retain` and TLS with `mqtts://`. Optional extras `flask-db-datafaker[kafka]` and `[mqtt]`; the Docker image includes both. CI tests them against Apache Kafka and Mosquitto.
+- New strategy `correlated`: a numeric column that follows another column of the same row, as `offset + factor * source ^ exponent` plus optional `noise`, kept between optional `min` and `max`. Text sources (machine states, shifts) get a number per value with `map = "running:45,idle:5"`. Chains of correlated columns work, in any table order; loops and unknown sources are refused with a clear message. Available in plan files, the CLI and the web UI. Plans that do not use it give the same data as before.
+- Web UI: `group_by` and the new `source` are chosen from a list of the table's columns instead of typed.
 
 ## 1.3.0
 

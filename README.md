@@ -148,6 +148,21 @@ In the web UI, **Plan file** on a table page downloads the settings you chose th
 
 `group_by` on a `walk`, `counter` or `state` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
 
+### Rows per parent: realistic relations between tables
+
+A foreign key column picks a key of the referenced table for each row. By default every parent is equally likely, so 5000 readings over 50 machines give each machine about 100. Real data is rarely that even, so a `foreign_key` column takes these settings:
+
+```toml
+[tables.readings.columns.machine_id]
+distribution = "zipf"     # uniform (default), zipf or pareto
+skew = 1.2                # higher = rows more concentrated on the busiest parents
+parents_pct = 90          # 10% of the machines never report
+min_per_parent = 5        # every machine that reports has at least 5 readings
+max_per_parent = 2000     # and at most 2000 (0 = no limit)
+```
+
+`zipf` gives the n-th busiest parent a weight of `1 / n^skew`, so a few machines produce most readings and a long tail produces few. `pareto` draws heavy-tailed weights, about 80/20 with `skew = 1`. Which parents are the busy ones is drawn from the seed, not from the key order. Rows already in the table count toward `min_per_parent` and `max_per_parent` when you `fill` or `stream`, so `max_per_parent = 1` keeps a one-to-one relation across runs, and a fill that needs more rows than the parents can take stops before writing and says so. The same settings appear in the web UI next to any foreign key column (**Rows per parent**), and exports spread the children over the parent rows generated in the same file.
+
 Times (time series, recent dates) are written in UTC unless you choose otherwise: `timezone` in the plan file, `--timezone` on the command line (`UTC`, `local` or a name such as `America/Santiago`), or `DATAFAKER_TIMEZONE` for the web UI and as the default of every command. Columns without a time zone get the wall clock time of that zone.
 
 Options given on the command line (`-n`, `--seed`, `--locale`, `--timezone`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
@@ -164,8 +179,39 @@ Besides Faker values, ranges, lists and patterns, each column can use one of the
 | `normal` | Measurement around a target, like part dimensions or body weight | `mean`, `stddev`, `decimals`, `spike_pct` |
 | `state` | State that lasts a number of rows, then changes, like a machine that runs, idles and fails | `values` (`value:weight,...`), `avg_rows`, `group_by` |
 | `choice` | One of a list, optionally weighted (`A:70,B:20,C:10`) | `values` |
+| `correlated` | Follows another column of the same row: power rises with temperature, fuel use with speed, power draw with the machine state | `source`, `factor`, `offset`, `exponent`, `map`, `noise`, `min`, `max`, `decimals` |
 
 `spike_pct` turns that % of rows into anomalies: a `walk` jumps above its max for one row and then goes on as before, a `normal` value falls more than three standard deviations from the target. A `cycle` reads the table's time series column (or the current time), so with hourly readings over a few days the curve repeats every day; `period_hours = 168` and `peak_hour` counted from Monday 00:00 give a weekly cycle instead.
+
+### Correlated columns
+
+A `correlated` column is computed from another column of the same row: `offset + factor * source ^ exponent`, plus up to `noise` either way, kept between `min` and `max` when you set them. The source can use any strategy (a sensor `walk`, a `cycle`, a `counter`, even another correlated column), so spikes and daily cycles carry over. Text sources such as a machine state or a shift get a number per value with `map`:
+
+```toml
+[tables.readings.columns.power_kw]
+strategy = "correlated"
+source = "temperature"         # power rises with temperature
+factor = 0.8
+offset = 10
+noise = 1.5
+
+[tables.readings.columns.fuel_lph]
+strategy = "correlated"
+source = "speed"
+factor = 0.002
+exponent = 2                   # fuel use grows with the square of speed
+offset = 1.5
+max = 40
+
+[tables.readings.columns.power_draw]
+strategy = "correlated"
+source = "machine_status"
+map = "running:45,idle:5,fault:0,maintenance:0"   # value:number
+noise = 2
+min = 0
+```
+
+Columns are generated in whatever order their sources need, so the source may come before or after in the table, and columns of a plan that follow nothing keep their values for the same seed. A NULL source gives NULL (or just `offset` when the column is NOT NULL). In the web UI, pick **Follows another column (correlated)** and choose the source in **Follows (column)**.
 
 Columns recognized by name, by environment:
 
@@ -283,7 +329,7 @@ tests/
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [x] Read-only connections enforced by Oracle too
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
-- [x] Streams to Kafka and MQTT for simulated live telemetry
+- [x] Realistic relations between tables: skewed rows per parent (Zipf, Pareto), coverage, min and max per parent
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
 ## Releasing
