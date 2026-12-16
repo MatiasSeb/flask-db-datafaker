@@ -32,6 +32,7 @@ def col(name, category, **kw):
         ("status", Category.STRING, "choice", None),
         ("created_at", Category.DATETIME, "recent", None),
         ("reading_time", Category.DATETIME, "timeseries", None),
+        ("fecha_lectura", Category.DATETIME, "timeseries", None),
         ("is_active", Category.BOOLEAN, "boolean", None),
         ("external_id", Category.UUID, "uuid", None),
     ],
@@ -116,3 +117,86 @@ def test_json_text_column_gets_json():
         json_text=True,
     )
     assert suggest(col).strategy == "json"
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "strategy", "expect"),
+    [
+        # meters that only go up
+        ("energy_kwh", Category.DECIMAL, "counter", {}),
+        ("odometer", Category.FLOAT, "counter", {"start": 1000}),
+        ("horometro", Category.FLOAT, "counter", {}),
+        ("engine_run_hours", Category.FLOAT, "counter", {}),
+        ("pieces_produced", Category.INTEGER, "counter", {"decimals": 0}),
+        # daily cycles
+        ("ambient_temperature", Category.FLOAT, "cycle", {"shape": "sine", "peak_hour": 15}),
+        ("humedad_exterior", Category.FLOAT, "cycle", {"peak_hour": 5}),
+        ("solar_irradiance", Category.FLOAT, "cycle", {"shape": "daylight"}),
+        ("occupancy", Category.INTEGER, "cycle", {"decimals": 0}),
+        ("power_demand", Category.FLOAT, "cycle", {}),
+        # specific signals win over generic ones
+        ("battery_level", Category.FLOAT, "walk", {"min": 20}),
+        ("body_temp", Category.FLOAT, "walk", {"min": 36}),
+        ("heart_rate", Category.INTEGER, "walk", {"min": 55, "decimals": 0}),
+        ("power_factor", Category.FLOAT, "walk", {"max": 1}),
+        ("soil_moisture", Category.FLOAT, "walk", {"max": 60}),
+        ("water_ph", Category.FLOAT, "walk", {"min": 6.5}),
+        ("co2_ppm", Category.INTEGER, "walk", {"min": 400}),
+        ("wind_direction", Category.INTEGER, "walk", {"max": 359}),
+        ("cpu_pct", Category.FLOAT, "walk", {"max": 100}),
+        ("rssi", Category.INTEGER, "walk", {"max": -40}),
+        ("temperature", Category.FLOAT, "walk", {"min": 15}),  # unchanged
+        # parts and people: around a target
+        ("board_thickness", Category.DECIMAL, "normal", {"mean": 100}),
+        ("peso", Category.FLOAT, "normal", {"mean": 70}),
+    ],
+)
+def test_profiles_for_many_environments(name, category, strategy, expect):
+    plan = suggest(col(name, category, precision=12, scale=2))
+    assert plan.strategy == strategy
+    for key, value in expect.items():
+        assert plan.params[key] == value, key
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "values"),
+    [
+        ("machine_status", Category.STRING, "running:70,idle:20,fault:5,maintenance:5"),
+        ("estado_maquina", Category.STRING, "running:70,idle:20,fault:5,maintenance:5"),
+        ("pump_state", Category.INTEGER, "1:70,0:20,2:5,3:5"),
+    ],
+)
+def test_machine_states(name, category, values):
+    plan = suggest(col(name, category, length=20))
+    assert plan.strategy == "state" and plan.params["values"] == values
+
+
+def test_plain_status_keeps_its_list_and_alarms_are_rare():
+    assert suggest(col("status", Category.STRING, length=20)).strategy == "choice"
+    alarm = suggest(col("fault_alarm", Category.BOOLEAN))
+    assert alarm.strategy == "boolean" and alarm.params["true_pct"] == 3
+    assert suggest(col("has_alarm", Category.INTEGER)).params["true_pct"] == 3
+
+
+@pytest.mark.parametrize(
+    ("name", "strategy", "key", "value"),
+    [
+        ("shift", "choice", "values", "A,B,C"),
+        ("severity", "choice", "values", "low:50,medium:30,high:15,critical:5"),
+        ("quality_grade", "choice", "values", "A:70,B:20,C:7,reject:3"),
+        ("batch", "pattern", "pattern", "L-######"),
+        ("operator", "faker", "provider", "name"),
+    ],
+)
+def test_production_text_columns(name, strategy, key, value):
+    plan = suggest(col(name, Category.STRING, length=20))
+    assert plan.strategy == strategy and plan.params[key] == value
+
+
+def test_short_batch_column_gets_digits_only():
+    assert suggest(col("lote", Category.STRING, length=6)).params["pattern"] == "######"
+
+
+def test_decimal_profiles_fit_the_column():
+    plan = suggest(col("energy_kwh", Category.DECIMAL, precision=6, scale=1))
+    assert plan.params["decimals"] == 1

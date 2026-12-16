@@ -11,6 +11,7 @@ from datafaker.generate.heuristics import suggest
 from datafaker.generate.planfile import (
     PlanFileError,
     dump_plan,
+    dump_plans,
     load_plan,
     parse_plan,
     plans_or_suggestions,
@@ -324,3 +325,31 @@ def test_cli_fill_with_group_by_and_timezone(sqlite_db, tmp_path, capsys):
     assert main([*args, "--timezone", "America/Santiago"]) == 0
     assert main(["fill", "machines", "-n", "1", "--url", url, "--timezone", "Mars/Base"]) == 1
     assert "Unknown time zone" in capsys.readouterr().err
+
+
+def test_industrial_profiles_round_trip_through_a_plan_file(readings):
+    plan = parse_plan(
+        {
+            "tables": {
+                "readings": {
+                    "columns": {
+                        "temperature": {"strategy": "cycle", "shape": "daylight", "noise": 2},
+                        "rpm": {
+                            "strategy": "state",
+                            "values": "1:70,0:30",
+                            "group_by": "machine_id",
+                        },
+                    }
+                }
+            }
+        }
+    )
+    plans = by_name(plan.plans_for(readings))
+    assert plans["temperature"].params["shape"] == "daylight"
+    assert plans["rpm"].params["values"] == "1:70,0:30"
+    again = tomllib.loads(dump_plans([(readings, list(plans.values()), None)]))
+    columns = again["tables"]["readings"]["columns"]
+    assert columns["rpm"]["strategy"] == "state" and columns["rpm"]["avg_rows"] == 20
+    with pytest.raises(PlanFileError, match="Unknown shape"):
+        columns = {"temperature": {"strategy": "cycle", "shape": "x"}}
+        parse_plan({"tables": {"readings": {"columns": columns}}}).plans_for(readings)

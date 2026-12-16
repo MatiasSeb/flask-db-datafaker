@@ -153,3 +153,45 @@ def test_stream_continues_each_group_and_time_moves_forward(plant):
         if machine not in seen:  # first new reading of each machine continues its last one
             assert abs(rpm - last_rpm[machine]) <= 20 + 1
             seen.add(machine)
+
+
+def test_stream_continues_counters_and_machine_states(plant):
+    from sqlalchemy import text
+
+    from datafaker.generate.strategies import default_params
+    from datafaker.generate.stream import StreamJob, run_stream
+
+    with plant.begin() as db:
+        db.execute(text("ALTER TABLE lecturas ADD COLUMN kwh REAL"))
+        db.execute(text("ALTER TABLE lecturas ADD COLUMN estado VARCHAR(20)"))
+
+    def generator(seed):
+        info, gen = lecturas_generator(plant, seed)
+        for p in gen.plans:
+            if p.column.name == "kwh":
+                p.strategy = "counter"
+                p.params = default_params("counter") | {"group_by": "maquina_id"}
+            if p.column.name == "estado":
+                p.strategy = "state"
+                p.params = default_params("state") | {
+                    "values": "running,fault",
+                    "avg_rows": 1000,  # never changes within the test
+                    "group_by": "maquina_id",
+                }
+        return info, gen
+
+    info, gen = generator(seed=1)
+    insert_rows(plant, info, gen, 60)
+    with plant.connect() as db:
+        before = db.execute(text("SELECT maquina_id, kwh, estado FROM lecturas ORDER BY id")).all()
+    last = {m: (kwh, estado) for m, kwh, estado in before}
+
+    info, gen = generator(seed=99)  # another seed: values must still continue the table
+    job = StreamJob("j", "c", "lecturas", rows_per_tick=6, interval=0.1, started_at=None)
+    run_stream(plant, info, gen, job, max_ticks=2)
+    with plant.connect() as db:
+        rows = db.execute(text("SELECT maquina_id, kwh, estado FROM lecturas ORDER BY id")).all()
+    for machine, kwh, estado in rows[len(before) :]:
+        assert kwh >= last[machine][0]  # meters never go back
+        assert estado == last[machine][1]  # the state goes on
+        last[machine] = (kwh, estado)
