@@ -456,6 +456,13 @@ def sandbox():
                 "Your database was only read.",
                 "success",
             )
+            if result.skipped:
+                shown = "; ".join(result.skipped[:5])
+                more = len(result.skipped) - 5
+                flash(
+                    f"Not copied: {shown}{f'; and {more} more' if more > 0 else ''}.",
+                    "warning",
+                )
             if form.switch.data:
                 _close_current_connection()
                 engine = make_engine(result.url)

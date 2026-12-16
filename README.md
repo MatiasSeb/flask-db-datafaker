@@ -44,7 +44,7 @@ datafaker sandbox --to "postgresql://postgres:sandbox@localhost:55432/postgres" 
 docker stop df-sandbox
 ```
 
-Types are copied in their portable form: engine-specific ones such as `inet` become text, and server defaults, check constraints and indexes are not copied.
+Types are copied in their portable form: engine-specific ones such as `inet` become text. Indexes on plain columns and composite unique keys are copied too. CHECK constraints are SQL written for one engine, so they are copied only when the sandbox uses the same engine as your database (PostgreSQL to PostgreSQL, for example). Server defaults and expression indexes are not copied; the sandbox summary lists what was left out.
 
 ### Streaming
 

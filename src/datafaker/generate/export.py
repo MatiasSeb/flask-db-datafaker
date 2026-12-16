@@ -344,8 +344,8 @@ def write_parquet_zip(tables: Sequence[TableData]) -> bytes:
 
 
 def write_sqlite(tables: Sequence[TableData], source: Engine) -> bytes:
-    """Recreate the exported tables (generic types, keys) in a new SQLite file."""
-    md = portable_metadata(source, [t.info.name for t in tables])
+    """Recreate the exported tables (generic types, keys, indexes) in a new SQLite file."""
+    md = portable_metadata(source, [t.info.name for t in tables], "sqlite").metadata
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "dataset.sqlite"
