@@ -100,6 +100,10 @@ def build_generator(
         existing_unique=existing_unique,
         timezone=timezone,
         fk_counts=fk_counts,
+        quality=quality,
+        target=target,
+        checked=checked,
+        keep_fresh=keep_fresh,
     )
 
 

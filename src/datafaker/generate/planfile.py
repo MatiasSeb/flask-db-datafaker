@@ -34,11 +34,12 @@ from pathlib import Path
 from datafaker.db.introspect import ColumnInfo, TableInfo
 from datafaker.generate.generator import LOCALES, GenerationError, resolve_timezone
 from datafaker.generate.heuristics import ColumnPlan, suggest
+from datafaker.generate.quality import QualityError, QualitySettings, dump_quality, parse_quality
 from datafaker.generate.sinks import SinkError, parse_target
 from datafaker.generate.strategies import STRATEGIES, parse_params, strategies_for
 
 TOP_KEYS = {"locale", "seed", "timezone", "tables"}
-TABLE_KEYS = {"rows", "columns", "stream_to"}
+TABLE_KEYS = {"rows", "columns", "stream_to", "quality"}
 COLUMN_KEYS = {"strategy", "null_pct"}
 
 
@@ -307,11 +308,14 @@ def dump_plans(
     seed: int | None = None,
     locale: str | None = None,
     stream_to: dict[str, str] | None = None,
+    quality: dict[str, QualitySettings] | None = None,
 ) -> str:
     """These plans as an editable TOML document: (table, column plans, rows or None).
 
-    ``stream_to`` gives the Kafka or MQTT target of some tables.
+    ``stream_to`` gives the Kafka or MQTT target of some tables, and ``quality`` the data
+    quality problems of some tables, by table name.
     """
+    quality = quality or {}
     lines = [
         "# datafaker plan file, written " + dt.datetime.now().strftime("%Y-%m-%d %H:%M") + ".",
         "# Edit what you want and delete what you don't: columns left out keep the suggestion.",
@@ -334,6 +338,14 @@ def dump_plans(
             if target
             else '# stream_to = "kafka://localhost:9092/telemetry"  # or mqtt://host/topic/{column}'
         )
+        settings = quality.get(info.name)
+        if settings is not None and not settings.is_empty():
+            lines += dump_quality(_key(info.name), settings, _key)
+        else:
+            lines.append(
+                f"# [tables.{_key(info.name)}.quality]  # dirty data on purpose, in percent: "
+                "duplicate_pct, null_pct, out_of_range_pct, invalid_pct"
+            )
         for plan in plans:
             col = plan.column
             notes = [col.type]

@@ -50,6 +50,7 @@ from datafaker.generate.quality import (
     COLUMN_ISSUES,
     QualityError,
     QualitySettings,
+    Target,
     parse_quality,
     quality_report,
 )
@@ -301,6 +302,8 @@ def table_detail(name: str):
                     seed=form.seed.data,
                     locale=form.locale.data,
                     quality=quality,
+                    # Kafka and MQTT messages have no constraints: every problem fits.
+                    target=Target.FILE if sink else Target.DATABASE,
                 )
                 if form.stream.data:
                     job = _streams().start(
@@ -326,6 +329,7 @@ def table_detail(name: str):
                     return redirect(url_for("web.table_detail", name=name))
                 preview_columns = generator.columns
                 preview = generator.rows(min(PREVIEW_ROWS, form.rows.data), total=form.rows.data)
+                quality_lines = quality_report(generator.quality)
             except (GenerationError, StreamError, SinkError) as exc:
                 flash(str(exc), "error")
             except SQLAlchemyError as exc:
@@ -383,6 +387,21 @@ def _load_plan_file(
         _show(form.locale, plan.locale)
     if plan.stream_to(info.name):
         _show(form.stream_to, plan.stream_to(info.name))
+    quality = plan.tables[info.name].quality or QualitySettings()
+    _show(form.duplicate_pct, quality.duplicate_pct or None)
+    for issue in COLUMN_ISSUES:
+        _show(getattr(form, issue), quality.rates.get(issue))
+    columns = {
+        name: {k: rates.get(k) for k in COLUMN_ISSUES if rates.get(k) is not None}
+        for name, rates in quality.columns.items()
+    }
+    _show(form.quality_columns, json.dumps(columns) if columns else "")
+    if columns:
+        flash(
+            f"The per column data quality settings of {source} ({', '.join(columns)}) apply "
+            "too; edit them in the file.",
+            "success",
+        )
     flash(f"Loaded the settings for {info.name} from {source}. Preview, then insert.", "success")
     return loaded
 
@@ -393,12 +412,34 @@ def _show(field, value: object) -> None:
     field.raw_data = None
 
 
-def _download_plan(info: TableInfo, plans: list[ColumnPlan], form: GenerateForm):
+def _quality_from_form(form: GenerateForm | ExportForm, info: TableInfo | None):
+    """Data quality settings of the form: table wide rates, and per column ones from a plan."""
+    settings = None
+    raw = getattr(form, "quality_columns", None)
+    if raw is not None and raw.data:
+        try:
+            columns = json.loads(raw.data)
+            settings = parse_quality({"columns": columns}, "data quality settings")
+        except (ValueError, QualityError):
+            raise GenerationError("The per column data quality settings are damaged.") from None
+        unknown = set(settings.columns) - {c.name for c in info.columns} if info else set()
+        if unknown:
+            raise GenerationError(f"No column {', '.join(sorted(unknown))} in this table.")
+    return with_overrides(settings, form.quality_rates())
+
+
+def _download_plan(
+    info: TableInfo,
+    plans: list[ColumnPlan],
+    form: GenerateForm,
+    quality: QualitySettings | None = None,
+):
     text = dump_plans(
         [(info, plans, form.rows.data)],
         seed=form.seed.data,
         locale=form.locale.data,
         stream_to={info.name: form.stream_to.data.strip()} if form.stream_to.data else None,
+        quality={info.name: quality} if quality else None,
     )
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in info.name) or "table"
     return _download(ExportFile(f"{safe}.plan.toml", "application/toml", text.encode()))

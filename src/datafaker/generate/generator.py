@@ -17,6 +17,7 @@ from faker import Faker
 
 from datafaker.db.introspect import Category, ColumnInfo
 from datafaker.generate.heuristics import ColumnPlan
+from datafaker.generate.quality import QualityError, QualityInjector, QualitySettings, Target
 from datafaker.generate.relations import ParentPicker, ParentsFullError
 from datafaker.generate.strategies import FAKER_PROVIDERS, number_map, weighted_values
 
@@ -88,6 +89,10 @@ class RowGenerator:
         now: dt.datetime | None = None,
         timezone: str | None = None,
         fk_counts: dict[str, dict[Any, int]] | None = None,
+        quality: QualitySettings | None = None,
+        target: Target = Target.DATABASE,
+        checked: frozenset[str] = frozenset(),
+        keep_fresh: frozenset[str] = frozenset(),
     ) -> None:
         """``fk_counts``: rows each parent already has, per foreign key column."""
         if locale not in LOCALES:
