@@ -200,14 +200,27 @@ def constrained_columns(engine: Engine, info: TableInfo) -> tuple[frozenset[str]
         for c in info.columns
         if any(re.search(rf"(?<![\w$]){re.escape(c.name)}(?![\w$])", cl, re.I) for cl in clauses)
     }
-    composite: set[str] = set(info.primary_key) if len(info.primary_key) > 1 else set()
-    groups = [uc["column_names"] for uc in unique_constraints(insp, info.name)]
-    groups += [ix["column_names"] for ix in insp.get_indexes(info.name) if ix.get("unique")]
-    for names in groups:
-        names = [n for n in names if n]
-        if len(names) > 1:
-            composite.update(names)
+    composite = {name for key in composite_unique_keys(engine, info) for name in key}
     return frozenset(checked), frozenset(composite)
+
+
+def composite_unique_keys(engine: Engine, info: TableInfo) -> list[tuple[str, ...]]:
+    """Keys of more than one column whose combination must not repeat.
+
+    A composite primary key, unique constraints and unique indexes on plain columns.
+    """
+    insp = inspect(engine)
+    groups: list[list[str | None]] = [list(info.primary_key)]
+    groups += [uc["column_names"] for uc in unique_constraints(insp, info.name)]
+    groups += [ix["column_names"] for ix in insp.get_indexes(info.name) if ix.get("unique")]
+    keys: list[tuple[str, ...]] = []
+    for names in groups:
+        if len(names) < 2 or not all(names):  # one column, or an expression index
+            continue
+        key = tuple(str(n) for n in names)
+        if key not in keys:
+            keys.append(key)
+    return keys
 
 
 _JSON_VALID = re.compile(r"json_valid\(\s*`?([^`)\s]+)`?\s*\)", re.IGNORECASE)
