@@ -4,11 +4,13 @@ CI uses Oracle Database Free (gvenzl/oracle-free), service FREEPDB1.
 """
 
 import os
+import time
 import uuid
 
 import pytest
 from servers import check_sqlite_export_and_sandbox, count, fill
 from sqlalchemy import make_url, text
+from sqlalchemy.exc import DBAPIError
 
 from datafaker.db.engines import database_enforces_read_only, make_engine
 from datafaker.db.introspect import Category, describe_table
@@ -89,9 +91,26 @@ def test_second_fill_keeps_unique_values_unique(ora):
     assert distinct == 60
 
 
-def test_oracle_read_only_is_enforced_by_the_app(ora):
-    url, _, _ = ora
-    assert not database_enforces_read_only(url)
+def test_read_only_transactions_are_enforced_by_oracle(ora):
+    url, engine, names = ora
+    assert database_enforces_read_only(url)
+    # A read-only transaction reads a snapshot; tables created in the last few seconds are not
+    # in it yet (ORA-01466), so give the fixture's CREATE TABLEs a moment.
+    time.sleep(5)
+    ro = make_engine(url, read_only=True)
+    try:
+        for _ in range(2):  # every transaction on every pooled connection, not just the first
+            with pytest.raises(DBAPIError, match="ORA-01456"), ro.begin() as db:
+                db.execute(text(f"INSERT INTO {names['plants']} (code) VALUES ('X')"))  # noqa: S608
+        with ro.connect() as db:  # reading still works, and so does reflection
+            db.execute(text(f"SELECT count(*) FROM {names['plants']}"))  # noqa: S608
+            db.commit()
+        assert describe_table(ro, names["devices"]).columns
+        rows = export(ro, [TableRequest(names["plants"], 5)], ExportFormat.CSV).content
+        assert len(rows.decode().splitlines()) == 6
+    finally:
+        ro.dispose()
+    assert count(engine, names["plants"]) == 0
 
 
 def test_sql_export_restores_into_empty_tables(ora):
