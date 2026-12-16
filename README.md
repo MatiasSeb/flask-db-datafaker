@@ -135,8 +135,39 @@ Besides Faker values, ranges, lists and patterns, each column can use one of the
 | `normal` | Measurement around a target, like part dimensions or body weight | `mean`, `stddev`, `decimals`, `spike_pct` |
 | `state` | State that lasts a number of rows, then changes, like a machine that runs, idles and fails | `values` (`value:weight,...`), `avg_rows`, `group_by` |
 | `choice` | One of a list, optionally weighted (`A:70,B:20,C:10`) | `values` |
+| `correlated` | Follows another column of the same row: power rises with temperature, fuel use with speed, power draw with the machine state | `source`, `factor`, `offset`, `exponent`, `map`, `noise`, `min`, `max`, `decimals` |
 
 `spike_pct` turns that % of rows into anomalies: a `walk` jumps above its max for one row and then goes on as before, a `normal` value falls more than three standard deviations from the target. A `cycle` reads the table's time series column (or the current time), so with hourly readings over a few days the curve repeats every day; `period_hours = 168` and `peak_hour` counted from Monday 00:00 give a weekly cycle instead.
+
+### Correlated columns
+
+A `correlated` column is computed from another column of the same row: `offset + factor * source ^ exponent`, plus up to `noise` either way, kept between `min` and `max` when you set them. The source can use any strategy (a sensor `walk`, a `cycle`, a `counter`, even another correlated column), so spikes and daily cycles carry over. Text sources such as a machine state or a shift get a number per value with `map`:
+
+```toml
+[tables.readings.columns.power_kw]
+strategy = "correlated"
+source = "temperature"         # power rises with temperature
+factor = 0.8
+offset = 10
+noise = 1.5
+
+[tables.readings.columns.fuel_lph]
+strategy = "correlated"
+source = "speed"
+factor = 0.002
+exponent = 2                   # fuel use grows with the square of speed
+offset = 1.5
+max = 40
+
+[tables.readings.columns.power_draw]
+strategy = "correlated"
+source = "machine_status"
+map = "running:45,idle:5,fault:0,maintenance:0"   # value:number
+noise = 2
+min = 0
+```
+
+Columns are generated in whatever order their sources need, so the source may come before or after in the table, and columns of a plan that follow nothing keep their values for the same seed. A NULL source gives NULL (or just `offset` when the column is NOT NULL). In the web UI, pick **Follows another column (correlated)** and choose the source in **Follows (column)**.
 
 Columns recognized by name, by environment:
 

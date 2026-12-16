@@ -353,3 +353,43 @@ def test_industrial_profiles_round_trip_through_a_plan_file(readings):
     with pytest.raises(PlanFileError, match="Unknown shape"):
         columns = {"temperature": {"strategy": "cycle", "shape": "x"}}
         parse_plan({"tables": {"readings": {"columns": columns}}}).plans_for(readings)
+
+
+def test_correlated_columns_in_a_plan_file(readings):
+    columns = {
+        "temperature": {"strategy": "walk", "min": 40, "max": 80},
+        "rpm": {"strategy": "correlated", "source": "temperature", "factor": 20, "max": 1800},
+    }
+    plan = parse_plan({"seed": 1, "tables": {"readings": {"columns": columns}}})
+    plans = by_name(plan.plans_for(readings))
+    assert plans["rpm"].params["source"] == "temperature"
+    assert plans["rpm"].params["min"] is None and plans["rpm"].params["max"] == 1800
+    text = dump_plans([(readings, list(plans.values()), None)])
+    assert "# min =" in text
+    again = tomllib.loads(text)["tables"]["readings"]["columns"]["rpm"]
+    assert again["source"] == "temperature" and "min" not in again
+    with pytest.raises(PlanFileError, match="Choose the column"):
+        bad = {"rpm": {"strategy": "correlated"}}
+        parse_plan({"tables": {"readings": {"columns": bad}}}).plans_for(readings)
+
+
+def test_cli_fill_with_correlated_columns(sqlite_db, tmp_path):
+    url = f"sqlite:///{sqlite_db}"
+    plan = tmp_path / "plan.toml"
+    plan.write_text(
+        "[tables.readings.columns.temperature]\n"
+        'strategy = "walk"\n'
+        "null_pct = 0\n"
+        "[tables.readings.columns.rpm]\n"
+        'strategy = "correlated"\n'
+        'source = "temperature"\n'
+        "factor = 10\n"
+        "offset = 100\n"
+    )
+    assert main(["fill", "machines", "-n", "2", "--url", url]) == 0
+    assert main(["fill", "readings", "-n", "30", "--url", url, "--plan", str(plan)]) == 0
+    con = sqlite3.connect(sqlite_db)
+    rows = con.execute("SELECT temperature, rpm FROM readings").fetchall()
+    con.close()
+    assert len(rows) == 30
+    assert all(rpm == round(100 + 10 * temp) for temp, rpm in rows)
