@@ -32,6 +32,13 @@ class Category(StrEnum):
 
 def categorize(sa_type: types.TypeEngine) -> Category:
     # Order matters: Enum subclasses String, Boolean subclasses Integer in some dialects.
+    if (
+        isinstance(sa_type, types.Numeric)
+        and not isinstance(sa_type, types.Float)
+        and getattr(sa_type, "scale", None)
+    ):
+        # Oracle's NUMBER is both Numeric and Integer: NUMBER(7, 2) holds decimals.
+        return Category.DECIMAL
     checks: list[tuple[type, Category]] = [
         (types.Enum, Category.ENUM),
         (types.Boolean, Category.BOOLEAN),
@@ -130,7 +137,7 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
     }
     unique_cols = {
         uc["column_names"][0]
-        for uc in insp.get_unique_constraints(table)
+        for uc in unique_constraints(insp, table)
         if len(uc["column_names"]) == 1
     }
     # SQLite only reports inline UNIQUE columns through its automatic indexes.
@@ -179,6 +186,17 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
 
 
 _JSON_VALID = re.compile(r"json_valid\(\s*`?([^`)\s]+)`?\s*\)", re.IGNORECASE)
+
+
+def unique_constraints(insp: Inspector, table: str) -> list[dict]:
+    """The table's unique constraints, or none where the dialect cannot reflect them.
+
+    SQL Server reports them only as unique indexes, which callers read separately.
+    """
+    try:
+        return insp.get_unique_constraints(table)
+    except NotImplementedError:
+        return []
 
 
 def _check_clauses(engine: Engine, insp: Inspector, table: str) -> list[str]:

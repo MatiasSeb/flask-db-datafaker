@@ -90,6 +90,63 @@ jobs:
       - name: Integration tests
         run: uv run pytest tests/test_mysql.py -v
 
+  oracle:
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim
+        env:
+          ORACLE_PASSWORD: "admin-pass"
+          APP_USER: datafaker
+          APP_USER_PASSWORD: "p@ss:w/rd"
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s
+          --health-retries 30
+    env:
+      DATAFAKER_TEST_ORACLE_URL: oracle://datafaker:p%40ss%3Aw%2Frd@localhost:1521/?service_name=FREEPDB1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra oracle
+      - name: Integration tests
+        run: uv run pytest tests/test_oracle.py -v
+
+  mssql:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Datafaker-2026x"
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Datafaker-2026x -Q 'SELECT 1'"
+          --health-interval 10s --health-timeout 5s --health-retries 20
+    env:
+      DATAFAKER_TEST_MSSQL_URL: mssql://sa:Datafaker-2026x@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+    steps:
+      - uses: actions/checkout@v7
+      - name: ODBC Driver 18 for SQL Server
+        run: |
+          if ! odbcinst -q -d -n "ODBC Driver 18 for SQL Server" >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18
+          fi
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra mssql
+      - name: Integration tests
+        run: uv run pytest tests/test_mssql.py -v
+
   docker:
     runs-on: ubuntu-latest
     steps:
