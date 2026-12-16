@@ -1,6 +1,6 @@
 [project]
 name = "flask-db-datafaker"
-version = "1.2.0"
+version = "1.3.0"
 description = "Local web tool that connects to your development database and fills its tables with realistic fake data."
 readme = "README.md"
 license = "MIT"

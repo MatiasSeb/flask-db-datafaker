@@ -251,6 +251,7 @@ tests/
 - [x] Screenshots in the README
 - [x] Oracle and SQL Server integration tests in CI
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
+- [x] Read-only connections enforced by Oracle too
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
