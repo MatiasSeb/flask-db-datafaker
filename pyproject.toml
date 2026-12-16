@@ -48,6 +48,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/datafaker"]
 
+[tool.hatch.build.targets.sdist]
+# The README links the screenshots on GitHub; the source package does not need them.
+exclude = ["docs/screenshots"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
