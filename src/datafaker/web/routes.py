@@ -47,6 +47,7 @@ from datafaker.generate.heuristics import ColumnPlan, suggest
 from datafaker.generate.planfile import PlanFileError, dump_plans, loads_plan
 from datafaker.generate.runner import build_generator, insert_rows, reflect
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
+from datafaker.generate.sinks import SinkError, make_sink
 from datafaker.generate.strategies import STRATEGIES, Strategy, parse_params, strategies_for
 from datafaker.generate.stream import StreamError, StreamManager
 from datafaker.web.forms import (
@@ -274,8 +275,15 @@ def table_detail(name: str):
                         locale=form.locale.data,
                     )
                     return _download(file)
-                if conn.read_only and (form.insert.data or form.stream.data):
-                    raise GenerationError("This connection is read-only: export a dataset instead.")
+                stream_to = (form.stream_to.data or "").strip()
+                # A stream to Kafka or MQTT only reads the table, so read-only is fine.
+                writes = form.insert.data or (form.stream.data and not stream_to)
+                if conn.read_only and writes:
+                    raise GenerationError(
+                        "This connection is read-only: export a dataset or stream to "
+                        "Kafka or MQTT instead."
+                    )
+                sink = make_sink(stream_to) if form.stream.data and stream_to else None
                 generator = build_generator(
                     conn.engine, info, plans, seed=form.seed.data, locale=form.locale.data
                 )
@@ -287,10 +295,11 @@ def table_detail(name: str):
                         generator=generator,
                         rows_per_tick=form.tick_rows.data or 1,
                         interval=float(form.interval.data or 1),
+                        sink=sink,
                     )
+                    where = f"from {info.name} to {job.target}" if sink else f"into {info.name}"
                     flash(
-                        f"Streaming {job.rows_per_tick} row(s) into {info.name} "
-                        f"every {job.interval:g} s.",
+                        f"Streaming {job.rows_per_tick} row(s) {where} every {job.interval:g} s.",
                         "success",
                     )
                     return redirect(url_for("web.streams"))
@@ -300,7 +309,7 @@ def table_detail(name: str):
                     return redirect(url_for("web.table_detail", name=name))
                 preview_columns = generator.columns
                 preview = generator.rows(min(PREVIEW_ROWS, form.rows.data), total=form.rows.data)
-            except (GenerationError, StreamError) as exc:
+            except (GenerationError, StreamError, SinkError) as exc:
                 flash(str(exc), "error")
             except SQLAlchemyError as exc:
                 flash(
@@ -354,6 +363,8 @@ def _load_plan_file(
         _show(form.seed, plan.seed)
     if plan.locale:
         _show(form.locale, plan.locale)
+    if plan.stream_to(info.name):
+        _show(form.stream_to, plan.stream_to(info.name))
     flash(f"Loaded the settings for {info.name} from {source}. Preview, then insert.", "success")
     return loaded
 
@@ -365,7 +376,12 @@ def _show(field, value: object) -> None:
 
 
 def _download_plan(info: TableInfo, plans: list[ColumnPlan], form: GenerateForm):
-    text = dump_plans([(info, plans, form.rows.data)], seed=form.seed.data, locale=form.locale.data)
+    text = dump_plans(
+        [(info, plans, form.rows.data)],
+        seed=form.seed.data,
+        locale=form.locale.data,
+        stream_to={info.name: form.stream_to.data.strip()} if form.stream_to.data else None,
+    )
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in info.name) or "table"
     return _download(ExportFile(f"{safe}.plan.toml", "application/toml", text.encode()))
 

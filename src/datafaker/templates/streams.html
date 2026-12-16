@@ -2,15 +2,16 @@
 {% block title %}Streams · datafaker{% endblock %}
 {% block content %}
 <h1>Streams</h1>
-<p class="muted">Background inserts for the current connection. They stop when you disconnect or close datafaker.</p>
+<p class="muted">Background inserts and Kafka or MQTT feeds for the current connection. They stop when you disconnect or close datafaker.</p>
 {% if jobs %}
   <div class="table-wrap">
   <table class="grid" id="streams">
-    <thead><tr><th>Table</th><th>Rate</th><th>Inserted</th><th>Last tick</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Table</th><th>Sent to</th><th>Rate</th><th>Rows</th><th>Last tick</th><th>Status</th><th></th></tr></thead>
     <tbody>
     {% for j in jobs %}
       <tr data-id="{{ j.id }}">
         <td><a href="{{ url_for('web.table_detail', name=j.table) }}"><code>{{ j.table }}</code></a></td>
+        <td>{% if j.target %}<code>{{ j.target }}</code>{% else %}<span class="muted">this table</span>{% endif %}</td>
         <td>{{ j.rows_per_tick }} every {{ '%g'|format(j.interval) }} s</td>
         <td data-field="inserted">{{ '{:,}'.format(j.inserted) }}</td>
         <td data-field="last_tick_at">{{ j.last_tick_at.strftime('%H:%M:%S') if j.last_tick_at else '—' }}</td>

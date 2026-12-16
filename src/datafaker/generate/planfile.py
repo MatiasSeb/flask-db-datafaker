@@ -10,6 +10,7 @@ does not mention keeps the suggestion, so a plan file can be as short as one col
 
     [tables.readings]
     rows = 5000
+    stream_to = "kafka://localhost:9092/telemetry"  # optional, for `datafaker stream`
 
     [tables.readings.columns.temperature]
     strategy = "walk"
@@ -30,10 +31,11 @@ from pathlib import Path
 from datafaker.db.introspect import ColumnInfo, TableInfo
 from datafaker.generate.generator import LOCALES, GenerationError, resolve_timezone
 from datafaker.generate.heuristics import ColumnPlan, suggest
+from datafaker.generate.sinks import SinkError, parse_target
 from datafaker.generate.strategies import STRATEGIES, parse_params, strategies_for
 
 TOP_KEYS = {"locale", "seed", "timezone", "tables"}
-TABLE_KEYS = {"rows", "columns"}
+TABLE_KEYS = {"rows", "columns", "stream_to"}
 COLUMN_KEYS = {"strategy", "null_pct"}
 
 
@@ -51,6 +53,8 @@ class ColumnOverride:
 @dataclass
 class TablePlan:
     rows: int | None = None
+    # Kafka or MQTT URL that `stream` publishes to instead of inserting into the table.
+    stream_to: str | None = None
     columns: dict[str, ColumnOverride] = field(default_factory=dict)
 
 
@@ -65,6 +69,10 @@ class PlanFile:
     def rows_for(self, table: str, default: int) -> int:
         plan = self.tables.get(table)
         return plan.rows if plan and plan.rows is not None else default
+
+    def stream_to(self, table: str) -> str | None:
+        plan = self.tables.get(table)
+        return plan.stream_to if plan else None
 
     def plans_for(self, info: TableInfo) -> list[ColumnPlan]:
         """Suggested plan of every column, with this file's settings on top."""
@@ -152,6 +160,15 @@ def parse_plan(data: dict[str, object], *, source: str = "plan file") -> PlanFil
             if not _is_int(rows) or rows < 0:  # type: ignore[operator]
                 raise PlanFileError(f"{where}: rows must be a whole number, 0 or more.")
             table.rows = int(rows)  # type: ignore[arg-type]
+        stream_to = raw_table.get("stream_to")
+        if stream_to is not None:
+            if not isinstance(stream_to, str):
+                raise PlanFileError(f'{where}: stream_to must be text, e.g. "mqtt://localhost/t".')
+            try:
+                parse_target(stream_to)
+            except SinkError as exc:
+                raise PlanFileError(f"{where}: stream_to: {exc}") from None
+            table.stream_to = stream_to
         columns = raw_table.get("columns", {})
         if not isinstance(columns, dict):
             raise PlanFileError(f"{where}.columns must be a table.")
@@ -251,8 +268,12 @@ def dump_plans(
     *,
     seed: int | None = None,
     locale: str | None = None,
+    stream_to: dict[str, str] | None = None,
 ) -> str:
-    """These plans as an editable TOML document: (table, column plans, rows or None)."""
+    """These plans as an editable TOML document: (table, column plans, rows or None).
+
+    ``stream_to`` gives the Kafka or MQTT target of some tables.
+    """
     lines = [
         "# datafaker plan file, written " + dt.datetime.now().strftime("%Y-%m-%d %H:%M") + ".",
         "# Edit what you want and delete what you don't: columns left out keep the suggestion.",
@@ -269,6 +290,12 @@ def dump_plans(
     for info, plans, rows in tables:
         lines += ["", f"[tables.{_key(info.name)}]"]
         lines.append(f"rows = {rows}" if rows is not None else "# rows = 100")
+        target = (stream_to or {}).get(info.name)
+        lines.append(
+            f"stream_to = {_toml(target)}"
+            if target
+            else '# stream_to = "kafka://localhost:9092/telemetry"  # or mqtt://host/topic/{column}'
+        )
         for plan in plans:
             col = plan.column
             notes = [col.type]

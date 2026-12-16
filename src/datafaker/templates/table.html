@@ -98,19 +98,22 @@
     </div>
   </div>
 
-  {% if not current_connection.read_only %}
   <div class="card run">
     <div>
       <h2 class="card-title">Stream live data</h2>
-      <p class="muted">Keeps inserting rows in the background until you stop it, like a sensor feeding a dashboard. Time series columns use the current time.</p>
+      {% if current_connection.read_only %}
+      <p class="muted">Keeps publishing rows to Kafka or MQTT in the background until you stop it, like a sensor feeding a dashboard. This connection is read-only, so the table is only read. Time series columns use the current time.</p>
+      {% else %}
+      <p class="muted">Keeps inserting rows in the background until you stop it, like a sensor feeding a dashboard, or publishes them to Kafka or MQTT. Time series columns use the current time.</p>
+      {% endif %}
     </div>
     <div class="row3">
       {{ field(form.tick_rows, inputmode="numeric") }}
       {{ field(form.interval, inputmode="decimal") }}
     </div>
+    {{ field(form.stream_to, placeholder="kafka://localhost:9092/telemetry", spellcheck="false", autocomplete="off") }}
     <div class="actions">{{ form.stream(class="secondary") }}</div>
   </div>
-  {% endif %}
 </form>
 
 {% if preview is not none %}

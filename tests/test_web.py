@@ -205,9 +205,13 @@ def test_read_only_connection_hides_writes_and_exports(client, sqlite_db):
     assert res.status_code == 302
     page = client.get("/tables/machines")
     assert b"read-only" in page.data
-    assert b"Insert rows" not in page.data and b"Start streaming" not in page.data
+    assert b"Insert rows" not in page.data
+    # Streams to Kafka or MQTT only read the table, so they stay available.
+    assert b"Start streaming" in page.data and b"Send to" in page.data
 
     res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    assert b"This connection is read-only" in res.data
+    res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "stream": "1"})
     assert b"This connection is read-only" in res.data
 
     res = client.post(

@@ -36,6 +36,14 @@ The PostgreSQL tests are skipped unless you point them at a throwaway database:
 DATAFAKER_TEST_PG_URL=postgresql://user:password@localhost:5432/postgres uv run pytest tests/test_postgres.py
 ```
 
+Streams to Kafka and MQTT are tested against real brokers the same way:
+
+```bash
+docker run -d -p 9092:9092 apache/kafka:4.1.1
+docker run -d -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+DATAFAKER_TEST_KAFKA=localhost:9092 DATAFAKER_TEST_MQTT=localhost:1883 uv run --extra kafka --extra mqtt pytest tests/test_brokers.py
+```
+
 ## Code layout
 
 | Path | What lives there |

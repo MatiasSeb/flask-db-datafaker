@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Streams can publish to Kafka or MQTT instead of inserting into the table, to simulate live telemetry: `datafaker stream readings --to kafka://localhost:9092/telemetry`, `stream_to` in a plan file, or **Send to** on a table page (also on read-only connections, since the table is only read). Each row is one JSON message; `{column}` in a topic takes the row's value (`mqtt://localhost/plant/{machine_id}`), Kafka's `key=column` sets the message key, and MQTT takes `qos`, `retain` and TLS with `mqtts://`. Optional extras `flask-db-datafaker[kafka]` and `[mqtt]`; the Docker image includes both. CI tests them against Apache Kafka and Mosquitto.
+
 ## 1.3.0
 
 **Upgrading:** decimals written to integer columns are now rounded instead of truncated, so the same seed can give values that differ by 1 there. Some column names now get a different suggestion (e.g. `ambient_temperature` a daily cycle instead of a random walk, `machine_status` a machine state); write the old strategy in a plan file to keep it. Otherwise, plans that do not use the new settings give the same data as before.

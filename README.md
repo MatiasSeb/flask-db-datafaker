@@ -58,6 +58,33 @@ From a table page, **Start streaming** keeps inserting N rows every X seconds in
 
 ![The Streams page with one running stream](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/streams.png)
 
+#### To Kafka or MQTT
+
+A stream can also publish its rows to a message broker instead of inserting them, to simulate live telemetry for a consumer, a pipeline or an IoT dashboard. Put the target in **Send to** on the table page, or pass `--to` to `datafaker stream`:
+
+```sh
+pip install "flask-db-datafaker[kafka]"   # or [mqtt]
+
+datafaker stream readings -n 10 -i 1 --to "kafka://localhost:9092/telemetry?key=machine_id"
+datafaker stream readings -i 0.5 --to "mqtt://localhost:1883/plant/{machine_id}/readings?qos=1"
+```
+
+Each row becomes one JSON message (`{"machine_id": 3, "temperature": 71.4, "read_at": "2026-12-16T18:00:00+00:00"}`), with the same strategies, seed, plan file and continuation as a stream into the table. The table is only read, to find foreign keys and where each signal left off, so this works on read-only connections too.
+
+| Target | Settings |
+| --- | --- |
+| `kafka://host:9092[,host2:9092]/topic` | `key=column` sets the message key (same key, same partition, kept in order). Any other parameter goes to the client as is, e.g. `acks=all`, `security.protocol=SASL_SSL`, `sasl.mechanism=SCRAM-SHA-256`. `user:pass@` before the host turns on SASL. |
+| `mqtt://host:1883/topic` or `mqtts://host:8883/topic` (TLS) | `qos=0`, `1` or `2`; `retain=true`; `client_id=...`; `user:pass@` before the host. |
+
+`{column}` in a topic is replaced by that row's value, so each machine or sensor gets its own topic: `mqtt://localhost/plant/{machine_id}/readings`. In a plan file, `stream_to = "kafka://localhost:9092/telemetry"` under `[tables.readings]` does the same as `--to`, which wins when both are given. The **Streams** page and the command line show targets without their password.
+
+To try it locally:
+
+```sh
+docker run -d -p 9092:9092 apache/kafka:4.1.1
+docker run -d -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+```
+
 ## Command line
 
 Every command except `serve` takes the database from `--url` or, better, from the `DATAFAKER_URL` environment variable, so the password stays out of your shell history.
@@ -70,6 +97,7 @@ datafaker tables readings                # show how each column would be filled
 datafaker fill machines -n 50            # insert 50 rows and exit
 datafaker fill readings -n 100000 --seed 42 --locale es_CL
 datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
+datafaker stream readings --to mqtt://localhost/plant/{machine_id}   # publish instead
 datafaker export --all -n 1000 -f sqlite -o dataset.sqlite   # opens the database read-only
 datafaker sandbox --to sandbox.sqlite -n 500                  # copy schema, fill the copy
 datafaker plan -o plan.toml              # write the plan, edit it, then use --plan
@@ -96,6 +124,7 @@ timezone = "UTC"               # zone of generated times (default UTC)
 
 [tables.readings]
 rows = 5000                    # used by fill, export and sandbox unless you pass -n
+stream_to = "kafka://localhost:9092/telemetry"   # optional: where `stream` publishes
 
 [tables.readings.columns.temperature]
 strategy = "walk"              # sensor signal
@@ -214,6 +243,7 @@ datafaker is meant to run on your own machine against databases you own. It bind
 ```sh
 uv sync --all-extras
 uv run pytest            # PostgreSQL / MySQL tests run when DATAFAKER_TEST_PG_URL / DATAFAKER_TEST_MYSQL_URL is set
+                         # Kafka / MQTT tests when DATAFAKER_TEST_KAFKA / DATAFAKER_TEST_MQTT is set (host:port)
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -229,7 +259,7 @@ src/datafaker/
   db/registry.py  open connections, kept server side
   db/schema.py    portable copy of table definitions
   generate/       strategies, heuristics, generator, inserts, streaming, export, sandbox,
-                  plan files
+                  plan files, Kafka and MQTT targets
   web/            forms and routes
   templates/, static/
 tests/
@@ -253,6 +283,7 @@ tests/
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [x] Read-only connections enforced by Oracle too
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
+- [x] Streams to Kafka and MQTT for simulated live telemetry
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
 ## Releasing
