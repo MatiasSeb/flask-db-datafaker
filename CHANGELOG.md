@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Realistic relations between tables: a foreign key column takes `distribution` (`uniform`, `zipf` or `pareto`), `skew`, `parents_pct`, `min_per_parent` and `max_per_parent`, in plan files and in the web UI (**Rows per parent**). For example, a few machines send most readings, some never report, and none sends more than a limit. Rows already in the table count toward the min and max. Foreign keys without these settings give the same data as before for the same seed.
+
 ## 1.3.0
 
 **Upgrading:** decimals written to integer columns are now rounded instead of truncated, so the same seed can give values that differ by 1 there. Some column names now get a different suggestion (e.g. `ambient_temperature` a daily cycle instead of a random walk, `machine_status` a machine state); write the old strategy in a plan file to keep it. Otherwise, plans that do not use the new settings give the same data as before.
