@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 
 import pytest
+from servers import check_rows_per_parent
 from sqlalchemy import make_url, text
 from sqlalchemy.exc import DBAPIError
 
@@ -210,3 +211,8 @@ def test_sqlite_export_and_sandbox_from_mysql(my, tmp_path):
         assert all(n == 25 for n in result.rows.values())
     finally:
         ro.dispose()
+
+
+def test_rows_per_parent_counts_rows_in_the_table(my):
+    _, engine, names = my
+    check_rows_per_parent(engine, names["plants"], names["devices"])

@@ -53,7 +53,7 @@ FAKER_PROVIDERS: dict[str, str] = {
 class Param:
     key: str
     label: str
-    kind: str  # "int", "float", "text", "choice"
+    kind: str  # "int", "float", "text", "choice", "column" (another column of the table)
     default: object = None
     choices: tuple[tuple[str, str], ...] = ()
 
@@ -65,6 +65,13 @@ class Strategy:
     categories: frozenset[Category] | None  # None means any category
     params: tuple[Param, ...] = field(default_factory=tuple)
 
+
+# How the rows of a child table are spread over the rows of its parent table.
+FK_DISTRIBUTIONS: tuple[tuple[str, str], ...] = (
+    ("uniform", "Even (every parent alike)"),
+    ("zipf", "Skewed (Zipf: a few parents get most rows)"),
+    ("pareto", "80/20 (Pareto)"),
+)
 
 # Shapes of the "cycle" strategy.
 CYCLE_SHAPES: tuple[tuple[str, str], ...] = (
@@ -127,7 +134,7 @@ STRATEGIES: dict[str, Strategy] = {
                 Param("max", "Max", "float", 100.0),
                 Param("step", "Max change per row", "float", 1.0),
                 Param("decimals", "Decimals", "int", 2),
-                Param("group_by", "Separate signal per (column)", "text", ""),
+                Param("group_by", "Separate signal per (column)", "column", ""),
                 Param("spike_pct", "% rows with a spike above max", "float", 0.0),
             ),
         ),
@@ -140,7 +147,7 @@ STRATEGIES: dict[str, Strategy] = {
                 Param("min_increase", "Min increase per row", "float", 0.0),
                 Param("max_increase", "Max increase per row", "float", 1.0),
                 Param("decimals", "Decimals", "int", 2),
-                Param("group_by", "Separate meter per (column)", "text", ""),
+                Param("group_by", "Separate meter per (column)", "column", ""),
             ),
         ),
         Strategy(
@@ -169,6 +176,22 @@ STRATEGIES: dict[str, Strategy] = {
             ),
         ),
         Strategy(
+            "correlated",
+            "Follows another column (correlated)",
+            NUMERIC,
+            (
+                Param("source", "Follows (column)", "column", ""),
+                Param("factor", "Change per unit of source", "float", 1.0),
+                Param("offset", "Plus (offset)", "float", 0.0),
+                Param("exponent", "Source to the power of", "float", 1.0),
+                Param("map", "Number per source value (value:number,...)", "text", ""),
+                Param("noise", "Noise (+/-)", "float", 0.0),
+                Param("min", "Min (blank: none)", "float", None),
+                Param("max", "Max (blank: none)", "float", None),
+                Param("decimals", "Decimals", "int", 2),
+            ),
+        ),
+        Strategy(
             "sequence",
             "Sequence",
             frozenset({Category.INTEGER}),
@@ -192,7 +215,7 @@ STRATEGIES: dict[str, Strategy] = {
                     "running:70,idle:20,fault:5,maintenance:5",
                 ),
                 Param("avg_rows", "Average rows before it changes", "int", 20),
-                Param("group_by", "Separate state per (column)", "text", ""),
+                Param("group_by", "Separate state per (column)", "column", ""),
             ),
         ),
         Strategy(
@@ -215,7 +238,18 @@ STRATEGIES: dict[str, Strategy] = {
         ),
         Strategy("time", "Random time of day", frozenset({Category.TIME})),
         Strategy("uuid", "UUID v4", frozenset({Category.UUID} | TEXTUAL)),
-        Strategy("foreign_key", "Existing value from the referenced table", ALL),
+        Strategy(
+            "foreign_key",
+            "Existing value from the referenced table",
+            ALL,
+            (
+                Param("distribution", "Rows per parent", "choice", "uniform", FK_DISTRIBUTIONS),
+                Param("skew", "Skew (higher = more concentrated)", "float", 1.0),
+                Param("parents_pct", "% of parents that get rows", "float", 100.0),
+                Param("min_per_parent", "Min rows per parent", "int", 0),
+                Param("max_per_parent", "Max rows per parent (0 = no limit)", "int", 0),
+            ),
+        ),
         Strategy("json", "Small JSON object", frozenset({Category.JSON, Category.TEXT})),
         Strategy(
             "bytes",
@@ -281,7 +315,8 @@ def parse_params(
 
 
 def validate_params(strategy_key: str, params: dict[str, object]) -> None:
-    if "min" in params and "max" in params and params["min"] > params["max"]:  # type: ignore[operator]
+    low, high = params.get("min"), params.get("max")
+    if low is not None and high is not None and low > high:  # type: ignore[operator]
         raise ValueError("Min must be lower than or equal to max.")
     if strategy_key == "pattern" and not str(params["pattern"]).strip():
         raise ValueError("Give a pattern, for example ??-#####.")
@@ -304,6 +339,13 @@ def validate_params(strategy_key: str, params: dict[str, object]) -> None:
             raise ValueError("Period must be positive.")
         if float(params["noise"]) < 0:  # type: ignore[arg-type]
             raise ValueError("Noise cannot be negative.")
+    if strategy_key == "correlated":
+        if not str(params["source"] or "").strip():
+            raise ValueError("Choose the column it follows.")
+        if float(params["noise"]) < 0:  # type: ignore[arg-type]
+            raise ValueError("Noise cannot be negative.")
+        if str(params["map"] or "").strip():
+            number_map(params["map"])  # raises on a value without a number
     if strategy_key == "normal" and float(params["stddev"]) < 0:  # type: ignore[arg-type]
         raise ValueError("Spread cannot be negative.")
     if strategy_key == "state" and int(params["avg_rows"]) < 1:  # type: ignore[arg-type]
@@ -312,6 +354,16 @@ def validate_params(strategy_key: str, params: dict[str, object]) -> None:
         raise ValueError("Days back cannot be negative.")
     if strategy_key == "timeseries" and int(params["interval"]) <= 0:  # type: ignore[arg-type]
         raise ValueError("Seconds between rows must be positive.")
+    if strategy_key == "foreign_key":
+        if float(params["skew"]) <= 0:  # type: ignore[arg-type]
+            raise ValueError("Skew must be above 0.")
+        if not 0 < float(params["parents_pct"]) <= 100:  # type: ignore[arg-type]
+            raise ValueError("% of parents that get rows must be above 0 and at most 100.")
+        low, high = int(params["min_per_parent"]), int(params["max_per_parent"])  # type: ignore[call-overload]
+        if low < 0 or high < 0:
+            raise ValueError("Rows per parent cannot be negative.")
+        if high and low > high:
+            raise ValueError("Min rows per parent must be lower than or equal to max.")
     if strategy_key == "bytes" and not 1 <= int(params["size"]) <= 4096:  # type: ignore[arg-type]
         raise ValueError("Size must be between 1 and 4096.")
 
@@ -344,4 +396,26 @@ def weighted_values(raw: object) -> list[tuple[str, float]]:
         raise ValueError("Give at least one value.")
     if not sum(w for _, w in out) > 0:
         raise ValueError("At least one weight must be above 0.")
+    return out
+
+
+def number_map(raw: object) -> dict[str, float]:
+    """Parse ``"running:45,idle:5,fault:0"`` into the number of each value.
+
+    Like ``weighted_values``, the number is after the last ``:``, so ``08:30:1`` maps
+    ``08:30``. Numbers may be negative. Raises ValueError when a part has no number.
+    """
+    out: dict[str, float] = {}
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        head, sep, tail = part.rpartition(":")
+        try:
+            number = float(tail) if sep and head.strip() else None
+        except ValueError:
+            number = None
+        if number is None:
+            raise ValueError(f"Give a number for {part}, for example {part}:10.")
+        out[head.strip()] = number
     return out

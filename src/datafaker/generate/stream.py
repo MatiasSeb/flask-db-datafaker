@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import secrets
 import threading
@@ -13,6 +14,7 @@ from sqlalchemy import Engine, func, select
 from datafaker.db.introspect import TableInfo
 from datafaker.generate.generator import STATEFUL, RowGenerator
 from datafaker.generate.runner import insert_rows, reflect
+from datafaker.generate.sinks import Sink
 
 MAX_STREAMS = 20
 MIN_INTERVAL = 0.1
@@ -36,6 +38,8 @@ class StreamJob:
     inserted: int = 0
     ticks: int = 0
     status: str = "running"  # running, stopped, failed
+    # Where rows go when not into the table: a Kafka or MQTT URL without its password.
+    target: str | None = None
     error: str | None = None
     last_tick_at: dt.datetime | None = None
     _stop: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -45,6 +49,7 @@ class StreamJob:
         return {
             "id": self.id,
             "table": self.table,
+            "target": self.target,
             "rows_per_tick": self.rows_per_tick,
             "interval": self.interval,
             "inserted": self.inserted,
@@ -112,15 +117,24 @@ def run_stream(
     job: StreamJob,
     *,
     max_ticks: int | None = None,
+    sink: Sink | None = None,
 ) -> None:
-    """Blocking loop: insert one batch per tick until stopped, failed or ``max_ticks``."""
+    """Blocking loop: write one batch per tick until stopped, failed or ``max_ticks``.
+
+    Rows go into the table or, with a ``sink``, to Kafka or MQTT; the table is then only
+    read, to continue its data.
+    """
     try:
+        if sink is not None:
+            sink.open(generator.columns)
         resume_from_table(engine, info, generator)
         while not job._stop.is_set():
             # Time series columns reach "now" on every tick, so data looks live.
             generator.now = generator.current_time()
-            result = insert_rows(engine, info, generator, job.rows_per_tick)
-            job.inserted += result.inserted
+            if sink is None:
+                job.inserted += insert_rows(engine, info, generator, job.rows_per_tick).inserted
+            else:
+                job.inserted += sink.send(generator.rows(job.rows_per_tick))
             job.ticks += 1
             job.last_tick_at = dt.datetime.now().replace(microsecond=0)
             if max_ticks is not None and job.ticks >= max_ticks:
@@ -132,6 +146,11 @@ def run_stream(
     except Exception as exc:  # noqa: BLE001 - reported to the user, the thread must not die silently
         job.status = "failed"
         job.error = str(getattr(exc, "orig", None) or exc)
+    finally:
+        if sink is not None:
+            # The stream's own outcome is what counts, not a failing disconnect.
+            with contextlib.suppress(Exception):
+                sink.close()
 
 
 class StreamManager:
@@ -150,6 +169,7 @@ class StreamManager:
         generator: RowGenerator,
         rows_per_tick: int,
         interval: float,
+        sink: Sink | None = None,
     ) -> StreamJob:
         if not 1 <= rows_per_tick <= MAX_ROWS_PER_TICK:
             raise StreamError(f"Rows per tick must be between 1 and {MAX_ROWS_PER_TICK:,}.")
@@ -168,11 +188,13 @@ class StreamManager:
                 rows_per_tick=rows_per_tick,
                 interval=interval,
                 started_at=dt.datetime.now().replace(microsecond=0),
+                target=sink.target.label if sink is not None else None,
             )
             self._jobs[job.id] = job
         job._thread = threading.Thread(
             target=run_stream,
             args=(engine, info, generator, job),
+            kwargs={"sink": sink},
             name=f"datafaker-stream-{info.name}",
             daemon=True,
         )

@@ -205,9 +205,13 @@ def test_read_only_connection_hides_writes_and_exports(client, sqlite_db):
     assert res.status_code == 302
     page = client.get("/tables/machines")
     assert b"read-only" in page.data
-    assert b"Insert rows" not in page.data and b"Start streaming" not in page.data
+    assert b"Insert rows" not in page.data
+    # Streams to Kafka or MQTT only read the table, so they stay available.
+    assert b"Start streaming" in page.data and b"Send to" in page.data
 
     res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "insert": "1"})
+    assert b"This connection is read-only" in res.data
+    res = client.post("/tables/machines", data={"rows": "5", "locale": "en_US", "stream": "1"})
     assert b"This connection is read-only" in res.data
 
     res = client.post(
@@ -421,3 +425,18 @@ def test_industrial_profiles_from_the_table_page(client, sqlite_db, strategy, fi
     res = client.post("/tables/readings", data=data | fields)
     assert label in res.data
     assert b"Nothing has been written yet" in res.data
+
+
+def test_correlated_column_from_the_table_page(client, sqlite_db):
+    _connect(client, sqlite_db)
+    client.post("/tables/machines", data={"rows": "3", "locale": "en_US", "insert": "1"})
+    # readings: id, machine_id, temperature (c2), rpm (c3)
+    data = {"rows": "20", "locale": "en_US", "preview": "1", "c3-strategy": "correlated"}
+    res = client.post("/tables/readings", data=data)
+    assert b"Choose the column it follows." in res.data
+    assert b'<option value="temperature">temperature</option>' in res.data
+    res = client.post(
+        "/tables/readings", data=data | {"c3-source": "temperature", "c3-factor": "10"}
+    )
+    assert b"Nothing has been written yet" in res.data
+    assert b'<option value="temperature" selected>temperature</option>' in res.data

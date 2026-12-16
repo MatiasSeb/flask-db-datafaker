@@ -58,6 +58,33 @@ From a table page, **Start streaming** keeps inserting N rows every X seconds in
 
 ![The Streams page with one running stream](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/streams.png)
 
+#### To Kafka or MQTT
+
+A stream can also publish its rows to a message broker instead of inserting them, to simulate live telemetry for a consumer, a pipeline or an IoT dashboard. Put the target in **Send to** on the table page, or pass `--to` to `datafaker stream`:
+
+```sh
+pip install "flask-db-datafaker[kafka]"   # or [mqtt]
+
+datafaker stream readings -n 10 -i 1 --to "kafka://localhost:9092/telemetry?key=machine_id"
+datafaker stream readings -i 0.5 --to "mqtt://localhost:1883/plant/{machine_id}/readings?qos=1"
+```
+
+Each row becomes one JSON message (`{"machine_id": 3, "temperature": 71.4, "read_at": "2026-12-16T18:00:00+00:00"}`), with the same strategies, seed, plan file and continuation as a stream into the table. The table is only read, to find foreign keys and where each signal left off, so this works on read-only connections too.
+
+| Target | Settings |
+| --- | --- |
+| `kafka://host:9092[,host2:9092]/topic` | `key=column` sets the message key (same key, same partition, kept in order). Any other parameter goes to the client as is, e.g. `acks=all`, `security.protocol=SASL_SSL`, `sasl.mechanism=SCRAM-SHA-256`. `user:pass@` before the host turns on SASL. |
+| `mqtt://host:1883/topic` or `mqtts://host:8883/topic` (TLS) | `qos=0`, `1` or `2`; `retain=true`; `client_id=...`; `user:pass@` before the host. |
+
+`{column}` in a topic is replaced by that row's value, so each machine or sensor gets its own topic: `mqtt://localhost/plant/{machine_id}/readings`. In a plan file, `stream_to = "kafka://localhost:9092/telemetry"` under `[tables.readings]` does the same as `--to`, which wins when both are given. The **Streams** page and the command line show targets without their password.
+
+To try it locally:
+
+```sh
+docker run -d -p 9092:9092 apache/kafka:4.1.1
+docker run -d -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+```
+
 ## Command line
 
 Every command except `serve` takes the database from `--url` or, better, from the `DATAFAKER_URL` environment variable, so the password stays out of your shell history.
@@ -70,6 +97,7 @@ datafaker tables readings                # show how each column would be filled
 datafaker fill machines -n 50            # insert 50 rows and exit
 datafaker fill readings -n 100000 --seed 42 --locale es_CL
 datafaker stream readings -n 5 -i 1      # 5 rows every second until Ctrl+C
+datafaker stream readings --to mqtt://localhost/plant/{machine_id}   # publish instead
 datafaker export --all -n 1000 -f sqlite -o dataset.sqlite   # opens the database read-only
 datafaker sandbox --to sandbox.sqlite -n 500                  # copy schema, fill the copy
 datafaker plan -o plan.toml              # write the plan, edit it, then use --plan
@@ -96,6 +124,7 @@ timezone = "UTC"               # zone of generated times (default UTC)
 
 [tables.readings]
 rows = 5000                    # used by fill, export and sandbox unless you pass -n
+stream_to = "kafka://localhost:9092/telemetry"   # optional: where `stream` publishes
 
 [tables.readings.columns.temperature]
 strategy = "walk"              # sensor signal
@@ -118,6 +147,21 @@ group_by = "machine_id"
 In the web UI, **Plan file** on a table page downloads the settings you chose there (columns, rows, seed, language) as such a file, and loads one back.
 
 `group_by` on a `walk`, `counter` or `state` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
+
+### Rows per parent: realistic relations between tables
+
+A foreign key column picks a key of the referenced table for each row. By default every parent is equally likely, so 5000 readings over 50 machines give each machine about 100. Real data is rarely that even, so a `foreign_key` column takes these settings:
+
+```toml
+[tables.readings.columns.machine_id]
+distribution = "zipf"     # uniform (default), zipf or pareto
+skew = 1.2                # higher = rows more concentrated on the busiest parents
+parents_pct = 90          # 10% of the machines never report
+min_per_parent = 5        # every machine that reports has at least 5 readings
+max_per_parent = 2000     # and at most 2000 (0 = no limit)
+```
+
+`zipf` gives the n-th busiest parent a weight of `1 / n^skew`, so a few machines produce most readings and a long tail produces few. `pareto` draws heavy-tailed weights, about 80/20 with `skew = 1`. Which parents are the busy ones is drawn from the seed, not from the key order. Rows already in the table count toward `min_per_parent` and `max_per_parent` when you `fill` or `stream`, so `max_per_parent = 1` keeps a one-to-one relation across runs, and a fill that needs more rows than the parents can take stops before writing and says so. The same settings appear in the web UI next to any foreign key column (**Rows per parent**), and exports spread the children over the parent rows generated in the same file.
 
 Times (time series, recent dates) are written in UTC unless you choose otherwise: `timezone` in the plan file, `--timezone` on the command line (`UTC`, `local` or a name such as `America/Santiago`), or `DATAFAKER_TIMEZONE` for the web UI and as the default of every command. Columns without a time zone get the wall clock time of that zone.
 
@@ -164,8 +208,39 @@ Besides Faker values, ranges, lists and patterns, each column can use one of the
 | `normal` | Measurement around a target, like part dimensions or body weight | `mean`, `stddev`, `decimals`, `spike_pct` |
 | `state` | State that lasts a number of rows, then changes, like a machine that runs, idles and fails | `values` (`value:weight,...`), `avg_rows`, `group_by` |
 | `choice` | One of a list, optionally weighted (`A:70,B:20,C:10`) | `values` |
+| `correlated` | Follows another column of the same row: power rises with temperature, fuel use with speed, power draw with the machine state | `source`, `factor`, `offset`, `exponent`, `map`, `noise`, `min`, `max`, `decimals` |
 
 `spike_pct` turns that % of rows into anomalies: a `walk` jumps above its max for one row and then goes on as before, a `normal` value falls more than three standard deviations from the target. A `cycle` reads the table's time series column (or the current time), so with hourly readings over a few days the curve repeats every day; `period_hours = 168` and `peak_hour` counted from Monday 00:00 give a weekly cycle instead.
+
+### Correlated columns
+
+A `correlated` column is computed from another column of the same row: `offset + factor * source ^ exponent`, plus up to `noise` either way, kept between `min` and `max` when you set them. The source can use any strategy (a sensor `walk`, a `cycle`, a `counter`, even another correlated column), so spikes and daily cycles carry over. Text sources such as a machine state or a shift get a number per value with `map`:
+
+```toml
+[tables.readings.columns.power_kw]
+strategy = "correlated"
+source = "temperature"         # power rises with temperature
+factor = 0.8
+offset = 10
+noise = 1.5
+
+[tables.readings.columns.fuel_lph]
+strategy = "correlated"
+source = "speed"
+factor = 0.002
+exponent = 2                   # fuel use grows with the square of speed
+offset = 1.5
+max = 40
+
+[tables.readings.columns.power_draw]
+strategy = "correlated"
+source = "machine_status"
+map = "running:45,idle:5,fault:0,maintenance:0"   # value:number
+noise = 2
+min = 0
+```
+
+Columns are generated in whatever order their sources need, so the source may come before or after in the table, and columns of a plan that follow nothing keep their values for the same seed. A NULL source gives NULL (or just `offset` when the column is NOT NULL). In the web UI, pick **Follows another column (correlated)** and choose the source in **Follows (column)**.
 
 Columns recognized by name, by environment:
 
@@ -243,6 +318,7 @@ datafaker is meant to run on your own machine against databases you own. It bind
 ```sh
 uv sync --all-extras
 uv run pytest            # PostgreSQL / MySQL tests run when DATAFAKER_TEST_PG_URL / DATAFAKER_TEST_MYSQL_URL is set
+                         # Kafka / MQTT tests when DATAFAKER_TEST_KAFKA / DATAFAKER_TEST_MQTT is set (host:port)
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -258,7 +334,7 @@ src/datafaker/
   db/registry.py  open connections, kept server side
   db/schema.py    portable copy of table definitions
   generate/       strategies, heuristics, generator, inserts, streaming, export, sandbox,
-                  plan files
+                  plan files, Kafka and MQTT targets
   web/            forms and routes
   templates/, static/
 tests/
@@ -283,6 +359,7 @@ tests/
 - [x] Read-only connections enforced by Oracle too
 - [x] Data quality issues on purpose: duplicates, nulls, out of range values, invalid formats
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
+- [x] Realistic relations between tables: skewed rows per parent (Zipf, Pareto), coverage, min and max per parent
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
 ## Releasing

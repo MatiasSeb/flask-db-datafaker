@@ -21,7 +21,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - name: Install
-        run: uv sync --locked --extra postgres --extra parquet
+        run: uv sync --locked --extra postgres --extra parquet --extra kafka --extra mqtt
       - name: Lint
         run: |
           uv run ruff check .
@@ -147,6 +147,39 @@ jobs:
       - name: Integration tests
         run: uv run pytest tests/test_mssql.py -v
 
+  brokers:
+    runs-on: ubuntu-latest
+    services:
+      kafka:
+        image: apache/kafka:4.1.1
+        ports: ["9092:9092"]
+    env:
+      DATAFAKER_TEST_KAFKA: localhost:9092
+      DATAFAKER_TEST_MQTT: localhost:1883
+    steps:
+      - uses: actions/checkout@v7
+      # The Mosquitto image needs its command changed to accept clients from outside the
+      # container, which service containers cannot do.
+      - name: Mosquitto
+        run: >-
+          docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2
+          mosquitto -c /mosquitto-no-auth.conf
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra kafka --extra mqtt
+      - name: Wait for Kafka
+        run: |
+          for i in $(seq 60); do
+            uv run python -c "from confluent_kafka import Producer; Producer({'bootstrap.servers': 'localhost:9092'}).list_topics(timeout=2)" && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Integration tests
+        run: uv run pytest tests/test_brokers.py -v
+
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -155,3 +188,4 @@ jobs:
         run: |
           docker build -t datafaker-ci .
           docker run --rm datafaker-ci /app/.venv/bin/datafaker --help
+          docker run --rm datafaker-ci /app/.venv/bin/python -c "import confluent_kafka, paho.mqtt"

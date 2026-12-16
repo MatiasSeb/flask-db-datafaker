@@ -31,6 +31,7 @@ from datafaker.generate.planfile import (
 from datafaker.generate.quality import quality_report
 from datafaker.generate.runner import MAX_ROWS, build_generator, insert_rows
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
+from datafaker.generate.sinks import make_sink
 from datafaker.generate.stream import StreamError, StreamJob, run_stream
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -141,6 +142,13 @@ def build_parser() -> argparse.ArgumentParser:
         "-i", "--interval", type=float, default=1.0, help="Seconds between ticks (default: 1)."
     )
     stream.add_argument("--ticks", type=int, help="Stop after this many ticks.")
+    stream.add_argument(
+        "--to",
+        metavar="URL",
+        help="Publish each row as JSON to Kafka or MQTT instead of inserting it, e.g. "
+        "kafka://localhost:9092/telemetry or mqtt://localhost:1883/plant/{machine_id}. "
+        "The database is then only read. Needs the [kafka] or [mqtt] extra.",
+    )
 
     export = sub.add_parser(
         "export", help="Write a dataset to a file; the database is opened read-only."
@@ -397,7 +405,7 @@ def cmd_tables(args: argparse.Namespace) -> int:
     width = max(len(c.name) for c in info.columns)
     for plan in plans_or_suggestions(read_plan(args), info):
         col = plan.column
-        detail = ", ".join(f"{k}={v}" for k, v in plan.params.items())
+        detail = ", ".join(f"{k}={v}" for k, v in plan.params.items() if v is not None)
         if plan.null_pct:
             detail = f"{detail}, {plan.null_pct}% NULL" if detail else f"{plan.null_pct}% NULL"
         suffix = f" ({detail})" if detail else ""
@@ -436,7 +444,10 @@ def cmd_stream(args: argparse.Namespace) -> int:
         raise ValueError("--interval must be at least 0.1 seconds.")
     plan = read_plan(args)
     seed, locale = seed_and_locale(args, plan)
-    engine = connect(args.url)
+    to = args.to or (plan.stream_to(args.table) if plan else None)
+    sink = make_sink(to) if to else None
+    # Rows that go to a broker never touch the database: it is opened read-only.
+    engine = connect(args.url, read_only=sink is not None)
     info = describe_table(engine, args.table)
     plans = plans_or_suggestions(plan, info)
     generator = build_generator(
@@ -455,12 +466,14 @@ def cmd_stream(args: argparse.Namespace) -> int:
         rows_per_tick=args.rows,
         interval=args.interval,
         started_at=dt.datetime.now(),
+        target=sink.target.label if sink else None,
     )
-    print(
-        f"Streaming {args.rows} row(s) into {info.name} every {args.interval:g} s. Ctrl+C to stop."
-    )
+    where = f"from {info.name} to {job.target}" if sink else f"into {info.name}"
+    print(f"Streaming {args.rows} row(s) {where} every {args.interval:g} s. Ctrl+C to stop.")
     worker = threading.Thread(
-        target=run_stream, args=(engine, info, generator, job), kwargs={"max_ticks": args.ticks}
+        target=run_stream,
+        args=(engine, info, generator, job),
+        kwargs={"max_ticks": args.ticks, "sink": sink},
     )
     worker.start()
     try:
@@ -469,8 +482,8 @@ def cmd_stream(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         job._stop.set()
         worker.join()
-    print(f"Inserted {job.inserted:,} rows in {job.ticks} ticks.")
-    print_quality(quality_report(generator.quality))
+    verb = "Published" if sink else "Inserted"
+    print(f"{verb} {job.inserted:,} rows in {job.ticks} ticks.")
     if job.status == "failed":
         return fail(job.error or "stream failed")
     return 0

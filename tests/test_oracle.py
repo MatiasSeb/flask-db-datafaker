@@ -8,7 +8,7 @@ import time
 import uuid
 
 import pytest
-from servers import check_sqlite_export_and_sandbox, count, fill
+from servers import check_rows_per_parent, check_sqlite_export_and_sandbox, count, fill
 from sqlalchemy import make_url, text
 from sqlalchemy.exc import DBAPIError
 
@@ -138,3 +138,8 @@ def test_sql_export_restores_into_empty_tables(ora):
 def test_sqlite_export_and_sandbox_from_oracle(ora, tmp_path):
     _, engine, names = ora
     check_sqlite_export_and_sandbox(engine, list(names.values()), tmp_path)
+
+
+def test_rows_per_parent_counts_rows_in_the_table(ora):
+    _, engine, names = ora
+    check_rows_per_parent(engine, names["plants"], names["devices"])

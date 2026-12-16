@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Data quality issues on purpose, to test pipelines and validations: duplicate rows, nulls, out of range values and invalid formats, in percent. Use `--inject-duplicates`, `--inject-nulls`, `--inject-out-of-range` and `--inject-invalid` on `fill`, `stream`, `export` and `sandbox`, a `[tables.<name>.quality]` table in a plan file (per table, or per column under `columns`), or **Data quality issues** in the web UI. Problems a database would refuse (NOT NULL, types, keys, foreign keys, CHECK constraints) are left out of inserts and SQL or SQLite exports and listed; CSV, JSON and Parquet exports take them all. With a seed, the clean data stays the same.
+- New strategy `correlated`: a numeric column that follows another column of the same row, as `offset + factor * source ^ exponent` plus optional `noise`, kept between optional `min` and `max`. Text sources (machine states, shifts) get a number per value with `map = "running:45,idle:5"`. Chains of correlated columns work, in any table order; loops and unknown sources are refused with a clear message. Available in plan files, the CLI and the web UI. Plans that do not use it give the same data as before.
+- Web UI: `group_by` and the new `source` are chosen from a list of the table's columns instead of typed.
 
 ## 1.3.0
 
