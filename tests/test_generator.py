@@ -409,3 +409,116 @@ def test_weighted_choice_and_values_with_colons():
 def test_new_settings_are_validated(strategy, raw, message):
     with pytest.raises(ValueError, match=message):
         parse_params(strategy, raw)
+
+
+# -- correlated columns -------------------------------------------------------------
+
+
+def test_correlated_follows_its_source_in_the_same_row():
+    temp = plan(col("temp", Category.FLOAT), "walk", min=40, max=80, step=1)
+    power = plan(col("power", Category.FLOAT), "correlated", source="temp", factor=2, offset=10)
+    rows = RowGenerator([power, temp], seed=5).rows(200)
+    assert list(rows[0]) == ["power", "temp"]  # table order is kept
+    assert all(r["power"] == round(10 + 2 * r["temp"], 2) for r in rows)
+
+
+def test_correlated_noise_exponent_and_limits():
+    speed = plan(col("speed", Category.FLOAT), "float_range", min=0, max=120)
+    fuel = plan(
+        col("fuel", Category.FLOAT),
+        "correlated",
+        source="speed",
+        factor=0.001,
+        exponent=2,
+        offset=2,
+        noise=0.5,
+        min=2.5,
+        max=12,
+    )
+    rows = RowGenerator([speed, fuel], seed=9).rows(500)
+    for r in rows:
+        expected = 2 + 0.001 * r["speed"] ** 2
+        assert 2.5 <= r["fuel"] <= 12
+        assert abs(r["fuel"] - min(max(expected, 2.5), 12)) <= 0.5 + 0.01
+    assert len({r["fuel"] for r in rows}) > 100
+
+
+def test_correlated_maps_a_machine_state_and_chains():
+    status = plan(col("status", Category.STRING, length=20), "state", values="running,idle,fault")
+    power = plan(
+        col("power", Category.FLOAT),
+        "correlated",
+        source="status",
+        map="running:45,idle:5,fault:0",
+    )
+    heat = plan(col("heat", Category.INTEGER), "correlated", source="power", factor=0.5, offset=20)
+    rows = RowGenerator([heat, power, status], seed=2).rows(300)
+    expected = {"running": 45, "idle": 5, "fault": 0}
+    assert all(r["power"] == expected[r["status"]] for r in rows)
+    assert all(r["heat"] == round(20 + 0.5 * r["power"]) for r in rows)
+    assert {r["status"] for r in rows} == set(expected)
+
+
+def test_correlated_null_source_and_decimal_source():
+    temp = ColumnPlan(col("temp", Category.FLOAT, nullable=True), "walk", default_params("walk"))
+    temp.null_pct = 50
+    optional = plan(col("a", Category.FLOAT, nullable=True), "correlated", source="temp", offset=1)
+    required = plan(col("b", Category.FLOAT), "correlated", source="temp", offset=1)
+    rows = RowGenerator([temp, optional, required], seed=4).rows(100)
+    nulls = [r for r in rows if r["temp"] is None]
+    assert nulls and all(r["a"] is None and r["b"] == 1 for r in nulls)
+    price = plan(col("price", Category.DECIMAL, precision=8, scale=2), "float_range", min=1, max=9)
+    tax = plan(col("tax", Category.DECIMAL, scale=2), "correlated", source="price", factor=0.19)
+    for r in RowGenerator([price, tax], seed=1).rows(20):
+        assert r["tax"] == (r["price"] * Decimal("0.19")).quantize(Decimal("0.01"))
+
+
+def test_correlated_keeps_other_columns_unchanged():
+    base = [
+        plan(col("temp", Category.FLOAT), "walk"),
+        plan(col("rpm", Category.INTEGER), "int_range"),
+    ]
+    extra = plan(col("power", Category.FLOAT), "correlated", source="temp")
+    before = RowGenerator(base, seed=8).rows(30)
+    after = RowGenerator([extra, *base], seed=8).rows(30)
+    assert [{k: r[k] for k in ("temp", "rpm")} for r in after] == before
+
+
+@pytest.mark.parametrize(
+    ("plans", "message"),
+    [
+        ([("a", "missing")], "follows missing"),
+        ([("a", "a")], "cannot follow itself"),
+        ([("a", "b"), ("b", "a")], "loop: a -> b -> a"),
+    ],
+)
+def test_correlated_mistakes_are_clear(plans, message):
+    built = [plan(col(n, Category.FLOAT), "correlated", source=s) for n, s in plans]
+    with pytest.raises(GenerationError, match=message):
+        RowGenerator(built)
+
+
+def test_correlated_text_source_needs_a_map():
+    shift = plan(col("shift", Category.STRING, length=5), "choice", values="day,night")
+    load = plan(col("load", Category.FLOAT), "correlated", source="shift", map="day:80")
+    with pytest.raises(GenerationError, match="not a number"):
+        RowGenerator([shift, load], seed=1).rows(50)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({}, "Choose the column"),
+        ({"source": "t", "noise": "-1"}, "Noise"),
+        ({"source": "t", "map": "running"}, "Give a number for running"),
+        ({"source": "t", "min": "5", "max": "1"}, "Min must be lower"),
+    ],
+)
+def test_correlated_settings_are_validated(raw, message):
+    with pytest.raises(ValueError, match=message):
+        parse_params("correlated", raw)
+
+
+def test_correlated_blank_limits_mean_none():
+    params = parse_params("correlated", {"source": "temp", "min": "", "max": "90"})
+    assert params["min"] is None and params["max"] == 90.0

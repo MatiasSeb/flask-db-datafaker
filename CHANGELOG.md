@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Realistic relations between tables: a foreign key column takes `distribution` (`uniform`, `zipf` or `pareto`), `skew`, `parents_pct`, `min_per_parent` and `max_per_parent`, in plan files and in the web UI (**Rows per parent**). For example, a few machines send most readings, some never report, and none sends more than a limit. Rows already in the table count toward the min and max. Foreign keys without these settings give the same data as before for the same seed.
+- New strategy `correlated`: a numeric column that follows another column of the same row, as `offset + factor * source ^ exponent` plus optional `noise`, kept between optional `min` and `max`. Text sources (machine states, shifts) get a number per value with `map = "running:45,idle:5"`. Chains of correlated columns work, in any table order; loops and unknown sources are refused with a clear message. Available in plan files, the CLI and the web UI. Plans that do not use it give the same data as before.
+- Web UI: `group_by` and the new `source` are chosen from a list of the table's columns instead of typed.
 
 ## 1.3.0
 

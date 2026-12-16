@@ -423,16 +423,16 @@ def test_industrial_profiles_from_the_table_page(client, sqlite_db, strategy, fi
     assert b"Nothing has been written yet" in res.data
 
 
-def test_rows_per_parent_from_the_table_page(client, sqlite_db):
+def test_correlated_column_from_the_table_page(client, sqlite_db):
     _connect(client, sqlite_db)
-    client.post("/tables/machines", data={"rows": "4", "locale": "en_US", "insert": "1"})
-    res = client.get("/tables/readings")
-    assert b"Rows per parent" in res.data and b"80/20 (Pareto)" in res.data
-    # readings: id, machine_id (c1), temperature, rpm
-    data = {"rows": "20", "locale": "en_US", "c1-strategy": "foreign_key"}
-    res = client.post("/tables/readings", data=data | {"preview": "1", "c1-distribution": "zipf"})
+    client.post("/tables/machines", data={"rows": "3", "locale": "en_US", "insert": "1"})
+    # readings: id, machine_id, temperature (c2), rpm (c3)
+    data = {"rows": "20", "locale": "en_US", "preview": "1", "c3-strategy": "correlated"}
+    res = client.post("/tables/readings", data=data)
+    assert b"Choose the column it follows." in res.data
+    assert b'<option value="temperature">temperature</option>' in res.data
+    res = client.post(
+        "/tables/readings", data=data | {"c3-source": "temperature", "c3-factor": "10"}
+    )
     assert b"Nothing has been written yet" in res.data
-    res = client.post("/tables/readings", data=data | {"preview": "1", "c1-max_per_parent": "2"})
-    assert b"max per parent" in res.data
-    res = client.post("/tables/readings", data=data | {"preview": "1", "c1-parents_pct": "0"})
-    assert b"% of parents" in res.data
+    assert b'<option value="temperature" selected>temperature</option>' in res.data

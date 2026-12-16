@@ -17,8 +17,7 @@ from faker import Faker
 
 from datafaker.db.introspect import Category, ColumnInfo
 from datafaker.generate.heuristics import ColumnPlan
-from datafaker.generate.relations import ParentPicker, ParentsFullError
-from datafaker.generate.strategies import FAKER_PROVIDERS, weighted_values
+from datafaker.generate.strategies import FAKER_PROVIDERS, number_map, weighted_values
 
 LOCALES: dict[str, str] = {
     "en_US": "English (US)",
@@ -133,6 +132,20 @@ class RowGenerator:
                     "generated here (it is left to the database or is not a column of this "
                     "table)."
                 )
+            source = self.source_column(p)
+            if source and source not in generated:
+                raise GenerationError(
+                    f"Column {p.column.name} follows {source}, but {source} is not generated "
+                    "here (it is left to the database or is not a column of this table)."
+                )
+            if source == p.column.name:
+                raise GenerationError(f"Column {p.column.name} cannot follow itself.")
+        self._maps = {
+            p.column.name: number_map(p.params.get("map") or "")
+            for p in self.plans
+            if p.strategy == "correlated"
+        }
+        self._ordered = self._generation_order()
 
     @property
     def columns(self) -> list[str]:
@@ -153,12 +166,52 @@ class RowGenerator:
         """Key of a column's state: the column, or (column, group value) with ``group_by``."""
         return (name, group) if group is not None else name
 
+    @staticmethod
+    def source_column(plan: ColumnPlan) -> str:
+        """The column a ``correlated`` column follows, or ''."""
+        if plan.strategy != "correlated":
+            return ""
+        return str(plan.params.get("source") or "").strip()
+
     def _order(self, plan: ColumnPlan) -> int:
         # Columns kept per group read their group's value and cycles read the row's time,
         # so both come after the others.
         if plan.strategy == "cycle":
             return 2
         return 1 if self.group_column(plan) else 0
+
+    def _generation_order(self) -> list[ColumnPlan]:
+        """Plans in the order their values are drawn: each after the columns it reads.
+
+        Plans that read no other column keep the order they always had, so the same seed
+        gives the same values as before.
+        """
+        by_name = {p.column.name: p for p in self.plans}
+        ordered: list[ColumnPlan] = []
+        done: set[str] = set()
+        visiting: list[str] = []
+
+        def visit(plan: ColumnPlan) -> None:
+            name = plan.column.name
+            if name in done:
+                return
+            if name in visiting:
+                loop = [*visiting[visiting.index(name) :], name]
+                raise GenerationError(
+                    "These columns follow each other in a loop: " + " -> ".join(loop) + ". "
+                    "Make one of them follow nothing."
+                )
+            visiting.append(name)
+            for dep in (self.source_column(plan), self.group_column(plan)):
+                if dep and dep in by_name:
+                    visit(by_name[dep])
+            visiting.pop()
+            done.add(name)
+            ordered.append(plan)
+
+        for plan in sorted(self.plans, key=self._order):
+            visit(plan)
+        return ordered
 
     def rows(self, count: int, *, total: int | None = None) -> list[dict[str, Any]]:
         """Generate ``count`` rows. ``total`` is the full run size, used by time series."""
@@ -181,8 +234,7 @@ class RowGenerator:
         index = self._produced
         self._produced += 1
         row: dict[str, Any] = {}
-        ordered = sorted(self.plans, key=self._order)
-        for plan in ordered:
+        for plan in self._ordered:
             col = plan.column
             if col.nullable and plan.null_pct and self.rng.randrange(100) < plan.null_pct:
                 row[col.name] = None
@@ -290,6 +342,8 @@ class RowGenerator:
                 return round(value, int(p["decimals"]))
             case "state":
                 return self._machine_state(plan, row)
+            case "correlated":
+                return self._correlated(plan, row)
             case "sequence":
                 key = f"{name}:seq"
                 value = self._state.get(key, int(p["start"]))
@@ -391,6 +445,53 @@ class RowGenerator:
         if noise and level > 0:
             value += self.rng.uniform(-noise, noise)
         return round(min(max(value, lo), hi), int(p["decimals"]))  # type: ignore[arg-type]
+
+    def _correlated(self, plan: ColumnPlan, row: dict[str, Any]) -> float | None:
+        """``offset + factor * source ** exponent``, plus noise, kept between min and max.
+
+        A text source (a machine state, a shift) is turned into a number with ``map``. A NULL
+        source gives NULL, or just the offset when this column cannot be NULL.
+        """
+        p = plan.params
+        name, source = plan.column.name, self.source_column(plan)
+        base = self._as_number(row.get(source), self._maps[name], name, source)
+        if base is None:
+            if plan.column.nullable:
+                return None
+            base = 0.0
+        exponent = float(p.get("exponent", 1.0))  # type: ignore[arg-type]
+        if exponent != 1.0:
+            base = math.copysign(abs(base) ** exponent, base)
+        value = float(p["offset"]) + float(p["factor"]) * base  # type: ignore[arg-type]
+        noise = float(p.get("noise") or 0)  # type: ignore[arg-type]
+        if noise:
+            value += self.rng.uniform(-noise, noise)
+        if p.get("min") is not None:
+            value = max(value, float(p["min"]))  # type: ignore[arg-type]
+        if p.get("max") is not None:
+            value = min(value, float(p["max"]))  # type: ignore[arg-type]
+        return round(value, int(p["decimals"]))  # type: ignore[call-overload]
+
+    @staticmethod
+    def _as_number(value: Any, mapping: dict[str, float], name: str, source: str) -> float | None:
+        if value is None:
+            return None
+        if mapping:
+            key = str(value).lower() if isinstance(value, bool) else str(value)
+            if key in mapping:
+                return mapping[key]
+        if isinstance(value, bool):
+            return 1.0 if value else 0.0
+        if isinstance(value, int | float | Decimal):
+            return float(value)
+        try:
+            return float(str(value))
+        except ValueError:
+            raise GenerationError(
+                f"Column {name} follows {source}, whose value {value!r} is not a number. "
+                f"Give {name} a number for each value of {source}, e.g. map = "
+                f'"{value}:10,...".'
+            ) from None
 
     def _machine_state(self, plan: ColumnPlan, row: dict[str, Any]) -> str:
         """Keep a state for a random number of rows (``avg_rows`` on average), then switch."""
