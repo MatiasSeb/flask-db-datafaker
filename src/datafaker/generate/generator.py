@@ -17,6 +17,7 @@ from faker import Faker
 
 from datafaker.db.introspect import Category, ColumnInfo
 from datafaker.generate.heuristics import ColumnPlan
+from datafaker.generate.relations import ParentPicker, ParentsFullError
 from datafaker.generate.strategies import FAKER_PROVIDERS, number_map, weighted_values
 
 LOCALES: dict[str, str] = {
