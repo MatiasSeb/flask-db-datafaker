@@ -86,7 +86,9 @@ class RowGenerator:
         existing_unique: dict[str, set[Any]] | None = None,
         now: dt.datetime | None = None,
         timezone: str | None = None,
+        fk_counts: dict[str, dict[Any, int]] | None = None,
     ) -> None:
+        """``fk_counts``: rows each parent already has, per foreign key column."""
         if locale not in LOCALES:
             raise GenerationError(f"Unsupported locale: {locale}")
         self.plans = [p for p in plans if p.strategy != "db_default"]
@@ -95,6 +97,8 @@ class RowGenerator:
         self.faker = Faker(locale)
         self.faker.seed_instance(seed if seed is not None else self.rng.randrange(2**32))
         self.fk_values = fk_values or {}
+        self.fk_counts = fk_counts or {}
+        self._pickers: dict[str, ParentPicker] = {}
         self.seen: dict[str, set[Any]] = {
             p.column.name: set((existing_unique or {}).get(p.column.name, set()))
             for p in self.plans
@@ -367,8 +371,7 @@ class RowGenerator:
             case "uuid":
                 return uuid.UUID(int=self.rng.getrandbits(128), version=4)
             case "foreign_key":
-                values = self.fk_values.get(name)
-                return self.rng.choice(values) if values else None
+                return self._parent(plan)
             case "json":
                 return {
                     "id": index + 1,
@@ -378,6 +381,35 @@ class RowGenerator:
             case "bytes":
                 return self.rng.randbytes(int(p["size"]))
         raise GenerationError(f"Unknown strategy: {plan.strategy}")
+
+    def _parent(self, plan: ColumnPlan) -> Any:
+        """A key of the referenced table, spread over parents as the plan says."""
+        name = plan.column.name
+        picker = self._pickers.get(name)
+        if picker is None:
+            values = self.fk_values.get(name)
+            if not values:
+                return None
+            unique = plan.column.unique
+            counts = dict(self.fk_counts.get(name, {}))
+            if unique:  # one row per parent: keys already used count as full
+                counts.update({v: max(counts.get(v, 0), 1) for v in self.seen.get(name, ())})
+            picker = ParentPicker(
+                values,
+                plan.params,
+                draw=self.rng,
+                setup=self._group_rng(name, "parents"),
+                cap=1 if unique and not _plain_parents(plan.params) else 0,
+                counts=counts,
+            )
+            self._pickers[name] = picker
+        try:
+            return picker.pick()
+        except ParentsFullError as exc:
+            raise GenerationError(
+                f"Column {name}: {exc}. Generate fewer rows, raise max_per_parent or "
+                "add rows to the referenced table."
+            ) from None
 
     def _keyed(self, plan: ColumnPlan, row: dict[str, Any]) -> tuple[Any, random.Random]:
         """State key of a stateful column, and the generator to draw its starting point."""
@@ -509,6 +541,16 @@ class RowGenerator:
             value = base + dt.timedelta(microseconds=int(span * 1e6 * (position + 1) // total))
         self.last_time[name] = value
         return value
+
+
+def _plain_parents(params: dict[str, object]) -> bool:
+    """True when a foreign key uses no setting of its own (draws as in earlier versions)."""
+    return (
+        str(params.get("distribution") or "uniform") == "uniform"
+        and float(params.get("parents_pct") or 100) >= 100  # type: ignore[arg-type]
+        and not params.get("min_per_parent")
+        and not params.get("max_per_parent")
+    )
 
 
 def coerce(value: Any, col: ColumnInfo) -> Any:

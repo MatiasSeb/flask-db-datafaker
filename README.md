@@ -119,6 +119,21 @@ In the web UI, **Plan file** on a table page downloads the settings you chose th
 
 `group_by` on a `walk`, `counter` or `state` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
 
+### Rows per parent: realistic relations between tables
+
+A foreign key column picks a key of the referenced table for each row. By default every parent is equally likely, so 5000 readings over 50 machines give each machine about 100. Real data is rarely that even, so a `foreign_key` column takes these settings:
+
+```toml
+[tables.readings.columns.machine_id]
+distribution = "zipf"     # uniform (default), zipf or pareto
+skew = 1.2                # higher = rows more concentrated on the busiest parents
+parents_pct = 90          # 10% of the machines never report
+min_per_parent = 5        # every machine that reports has at least 5 readings
+max_per_parent = 2000     # and at most 2000 (0 = no limit)
+```
+
+`zipf` gives the n-th busiest parent a weight of `1 / n^skew`, so a few machines produce most readings and a long tail produces few. `pareto` draws heavy-tailed weights, about 80/20 with `skew = 1`. Which parents are the busy ones is drawn from the seed, not from the key order. Rows already in the table count toward `min_per_parent` and `max_per_parent` when you `fill` or `stream`, so `max_per_parent = 1` keeps a one-to-one relation across runs, and a fill that needs more rows than the parents can take stops before writing and says so. The same settings appear in the web UI next to any foreign key column (**Rows per parent**), and exports spread the children over the parent rows generated in the same file.
+
 Times (time series, recent dates) are written in UTC unless you choose otherwise: `timezone` in the plan file, `--timezone` on the command line (`UTC`, `local` or a name such as `America/Santiago`), or `DATAFAKER_TIMEZONE` for the web UI and as the default of every command. Columns without a time zone get the wall clock time of that zone.
 
 Options given on the command line (`-n`, `--seed`, `--locale`, `--timezone`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
@@ -284,6 +299,7 @@ tests/
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [x] Read-only connections enforced by Oracle too
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
+- [x] Realistic relations between tables: skewed rows per parent (Zipf, Pareto), coverage, min and max per parent
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
 
 ## Releasing

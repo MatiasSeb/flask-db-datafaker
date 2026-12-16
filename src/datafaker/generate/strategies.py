@@ -66,6 +66,13 @@ class Strategy:
     params: tuple[Param, ...] = field(default_factory=tuple)
 
 
+# How the rows of a child table are spread over the rows of its parent table.
+FK_DISTRIBUTIONS: tuple[tuple[str, str], ...] = (
+    ("uniform", "Even (every parent alike)"),
+    ("zipf", "Skewed (Zipf: a few parents get most rows)"),
+    ("pareto", "80/20 (Pareto)"),
+)
+
 # Shapes of the "cycle" strategy.
 CYCLE_SHAPES: tuple[tuple[str, str], ...] = (
     ("sine", "Smooth wave (min at the opposite hour)"),
@@ -231,7 +238,18 @@ STRATEGIES: dict[str, Strategy] = {
         ),
         Strategy("time", "Random time of day", frozenset({Category.TIME})),
         Strategy("uuid", "UUID v4", frozenset({Category.UUID} | TEXTUAL)),
-        Strategy("foreign_key", "Existing value from the referenced table", ALL),
+        Strategy(
+            "foreign_key",
+            "Existing value from the referenced table",
+            ALL,
+            (
+                Param("distribution", "Rows per parent", "choice", "uniform", FK_DISTRIBUTIONS),
+                Param("skew", "Skew (higher = more concentrated)", "float", 1.0),
+                Param("parents_pct", "% of parents that get rows", "float", 100.0),
+                Param("min_per_parent", "Min rows per parent", "int", 0),
+                Param("max_per_parent", "Max rows per parent (0 = no limit)", "int", 0),
+            ),
+        ),
         Strategy("json", "Small JSON object", frozenset({Category.JSON, Category.TEXT})),
         Strategy(
             "bytes",
@@ -336,6 +354,16 @@ def validate_params(strategy_key: str, params: dict[str, object]) -> None:
         raise ValueError("Days back cannot be negative.")
     if strategy_key == "timeseries" and int(params["interval"]) <= 0:  # type: ignore[arg-type]
         raise ValueError("Seconds between rows must be positive.")
+    if strategy_key == "foreign_key":
+        if float(params["skew"]) <= 0:  # type: ignore[arg-type]
+            raise ValueError("Skew must be above 0.")
+        if not 0 < float(params["parents_pct"]) <= 100:  # type: ignore[arg-type]
+            raise ValueError("% of parents that get rows must be above 0 and at most 100.")
+        low, high = int(params["min_per_parent"]), int(params["max_per_parent"])  # type: ignore[call-overload]
+        if low < 0 or high < 0:
+            raise ValueError("Rows per parent cannot be negative.")
+        if high and low > high:
+            raise ValueError("Min rows per parent must be lower than or equal to max.")
     if strategy_key == "bytes" and not 1 <= int(params["size"]) <= 4096:  # type: ignore[arg-type]
         raise ValueError("Size must be between 1 and 4096.")
 

@@ -7,7 +7,7 @@ import os
 import uuid
 
 import pytest
-from servers import check_sqlite_export_and_sandbox, count, fill
+from servers import check_rows_per_parent, check_sqlite_export_and_sandbox, count, fill
 from sqlalchemy import make_url, text
 
 from datafaker.db.engines import database_enforces_read_only, make_engine
@@ -119,3 +119,8 @@ def test_sql_export_restores_into_empty_tables(ms):
 def test_sqlite_export_and_sandbox_from_mssql(ms, tmp_path):
     _, engine, names = ms
     check_sqlite_export_and_sandbox(engine, list(names.values()), tmp_path)
+
+
+def test_rows_per_parent_counts_rows_in_the_table(ms):
+    _, engine, names = ms
+    check_rows_per_parent(engine, names["plants"], names["devices"])
