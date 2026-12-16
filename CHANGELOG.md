@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
+
+**Upgrading:** decimals written to integer columns are now rounded instead of truncated, so the same seed can give values that differ by 1 there. Some column names now get a different suggestion (e.g. `ambient_temperature` a daily cycle instead of a random walk, `machine_status` a machine state); write the old strategy in a plan file to keep it. Otherwise, plans that do not use the new settings give the same data as before.
 
 - New strategies for data from many environments: `counter` (meters that only go up: energy, odometer, hour meter, pieces), `cycle` (values that follow the time of day of the row, as a smooth wave or a daylight curve, or any period such as a week), `state` (machine states that last a while, with weights) and `normal` (measurements around a target).
 - Anomalies: `spike_pct` on `walk` (short jumps above max) and `normal` (values out of spec).
@@ -8,8 +10,8 @@
 - `group_by` works on `counter` and `state` too, and streams continue each meter and state from its last value in the table.
 - Many more column names are recognized, in English and Spanish: energy, weather, water and air quality, agriculture, health and wearables, IT and telecom, fleets and production (`machine_status`, `fault_alarm`, `shift`, `batch`, `quality_grade`...). See *Data profiles* in the README.
 - Values that would not fit a `NUMERIC(p, s)` column are kept at its largest value instead of failing the insert, and decimals written to integer columns are rounded instead of truncated.
-
 - Read-only connections to Oracle are enforced by the database: every transaction is opened with `SET TRANSACTION READ ONLY`, so any write fails with ORA-01456 even outside datafaker's own checks. SQL Server is now the only engine where the app alone refuses writes.
+- Dependabot keeps Python dependencies, GitHub Actions and the Docker base image up to date. The Docker image now runs on Python 3.15.
 
 ## 1.2.0
 
