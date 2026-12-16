@@ -219,6 +219,8 @@ tests/
 - [x] Per-column settings in the CLI: plan files
 - [x] Download and load plan files in the web UI
 - [x] Screenshots in the README
+- [x] Oracle and SQL Server integration tests in CI
+- [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [ ] Ideas: more industrial profiles
 
 ## Releasing
