@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 from flask import (
@@ -44,7 +45,14 @@ from datafaker.generate.export import (
 )
 from datafaker.generate.generator import LOCALES, GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
-from datafaker.generate.planfile import PlanFileError, dump_plans, loads_plan
+from datafaker.generate.planfile import PlanFileError, dump_plans, loads_plan, with_overrides
+from datafaker.generate.quality import (
+    COLUMN_ISSUES,
+    QualityError,
+    QualitySettings,
+    parse_quality,
+    quality_report,
+)
 from datafaker.generate.runner import build_generator, insert_rows, reflect
 from datafaker.generate.sandbox import create_sandbox, new_sqlite_url
 from datafaker.generate.sinks import SinkError, make_sink
@@ -257,6 +265,7 @@ def table_detail(name: str):
     column_errors: dict[str, str] = {}
     preview: list[dict] | None = None
     preview_columns: list[str] = []
+    quality_lines: list[str] = []
 
     if form.is_submitted() and form.load_plan.data:
         plans = _load_plan_file(form, info, plans)
@@ -264,12 +273,13 @@ def table_detail(name: str):
         plans, column_errors = _plans_from_form(info)
         if form.validate() and not column_errors:
             try:
+                quality = _quality_from_form(form, info)
                 if form.download_plan.data:
-                    return _download_plan(info, plans, form)
+                    return _download_plan(info, plans, form, quality)
                 if form.export.data:
                     file = export_dataset(
                         conn.engine,
-                        [TableRequest(info.name, form.rows.data, plans)],
+                        [TableRequest(info.name, form.rows.data, plans, quality)],
                         ExportFormat(form.fmt.data),
                         seed=form.seed.data,
                         locale=form.locale.data,
@@ -285,7 +295,12 @@ def table_detail(name: str):
                     )
                 sink = make_sink(stream_to) if form.stream.data and stream_to else None
                 generator = build_generator(
-                    conn.engine, info, plans, seed=form.seed.data, locale=form.locale.data
+                    conn.engine,
+                    info,
+                    plans,
+                    seed=form.seed.data,
+                    locale=form.locale.data,
+                    quality=quality,
                 )
                 if form.stream.data:
                     job = _streams().start(
@@ -306,6 +321,8 @@ def table_detail(name: str):
                 if form.insert.data:
                     result = insert_rows(conn.engine, info, generator, form.rows.data)
                     flash(f"Inserted {result.inserted:,} rows into {result.table}.", "success")
+                    for line in quality_report(generator.quality):
+                        flash(f"Data quality: {line}.", "success")
                     return redirect(url_for("web.table_detail", name=name))
                 preview_columns = generator.columns
                 preview = generator.rows(min(PREVIEW_ROWS, form.rows.data), total=form.rows.data)
@@ -327,6 +344,7 @@ def table_detail(name: str):
         column_errors=column_errors,
         preview=preview,
         preview_columns=preview_columns,
+        quality_lines=quality_lines,
         row_count=_count_rows(conn, info.name),
     )
 
@@ -417,13 +435,14 @@ def export_page():
     if form.validate_on_submit():
         requests_: list[TableRequest] = []
         try:
+            quality = _quality_from_form(form, None)
             for name in names:
                 if name in selected:
                     try:
                         count = int(rows[name])
                     except ValueError:
                         raise GenerationError(f"Rows for {name} must be a whole number.") from None
-                    requests_.append(TableRequest(name, count))
+                    requests_.append(TableRequest(name, count, quality=quality))
             file = export_dataset(
                 conn.engine,
                 requests_,

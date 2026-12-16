@@ -17,7 +17,7 @@ import tempfile
 import uuid
 import zipfile
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -30,6 +30,7 @@ from datafaker.db.introspect import Category, TableInfo, describe_table
 from datafaker.db.schema import portable_metadata
 from datafaker.generate.generator import GenerationError
 from datafaker.generate.heuristics import ColumnPlan, suggest
+from datafaker.generate.quality import QualitySettings, Target, quality_report
 from datafaker.generate.runner import MAX_ROWS, build_generator
 
 MAX_EXPORT_ROWS = MAX_ROWS
@@ -72,6 +73,7 @@ class TableRequest:
     name: str
     rows: int
     plans: list[ColumnPlan] | None = None  # None: use the suggested plan
+    quality: QualitySettings | None = None  # data quality problems to add
 
 
 @dataclass
@@ -79,6 +81,7 @@ class TableData:
     info: TableInfo
     columns: list[str]
     rows: list[dict[str, Any]]
+    quality: list[str] = field(default_factory=list)  # data quality problems added or not
 
 
 @dataclass
@@ -86,6 +89,7 @@ class ExportFile:
     filename: str
     mimetype: str
     content: bytes
+    notes: list[str] = field(default_factory=list)  # e.g. data quality problems added
 
 
 def export_plans(info: TableInfo, plans: Sequence[ColumnPlan] | None) -> list[ColumnPlan]:
@@ -120,6 +124,16 @@ def order_by_dependencies(engine: Engine, names: Sequence[str]) -> list[str]:
     return ordered
 
 
+def quality_target(fmt: ExportFormat) -> Target:
+    """SQL scripts and SQLite files are loaded into a database, which checks constraints."""
+    return Target.DATABASE if fmt in {ExportFormat.SQL, ExportFormat.SQLITE} else Target.FILE
+
+
+def quality_notes(tables: Sequence[TableData]) -> list[str]:
+    """Lines about the data quality problems of each table: what was added, what was not."""
+    return [line for t in tables for line in t.quality]
+
+
 def generate_dataset(
     engine: Engine,
     requests: Sequence[TableRequest],
@@ -127,6 +141,7 @@ def generate_dataset(
     seed: int | None = None,
     locale: str = "en_US",
     timezone: str | None = None,
+    target: Target = Target.FILE,
 ) -> list[TableData]:
     by_name = {r.name: r for r in requests}
     total = sum(r.rows for r in requests)
@@ -156,9 +171,16 @@ def generate_dataset(
             locale=locale,
             fk_values_override=extra,
             timezone=timezone,
+            quality=req.quality,
+            target=target,
         )
         rows = gen.rows(req.rows)
-        produced[name] = TableData(info=info, columns=gen.columns, rows=rows)
+        produced[name] = TableData(
+            info=info,
+            columns=gen.columns,
+            rows=rows,
+            quality=quality_report(gen.quality, name),
+        )
     return list(produced.values())
 
 
@@ -374,7 +396,15 @@ def export(
 ) -> ExportFile:
     if fmt is ExportFormat.PARQUET and not parquet_available():
         raise GenerationError(PARQUET_HINT)
-    tables = generate_dataset(engine, requests, seed=seed, locale=locale, timezone=timezone)
+    tables = generate_dataset(
+        engine, requests, seed=seed, locale=locale, timezone=timezone, target=quality_target(fmt)
+    )
+    file = _write(tables, fmt, engine)
+    file.notes = quality_notes(tables)
+    return file
+
+
+def _write(tables: Sequence[TableData], fmt: ExportFormat, engine: Engine) -> ExportFile:
     stem = tables[0].info.name if len(tables) == 1 else "dataset"
     match fmt:
         case ExportFormat.CSV if len(tables) == 1:

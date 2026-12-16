@@ -12,6 +12,9 @@ does not mention keeps the suggestion, so a plan file can be as short as one col
     rows = 5000
     stream_to = "kafka://localhost:9092/telemetry"  # optional, for `datafaker stream`
 
+    [tables.readings.quality]   # dirty data on purpose, see datafaker.generate.quality
+    duplicate_pct = 1
+
     [tables.readings.columns.temperature]
     strategy = "walk"
     min = 40
@@ -56,6 +59,7 @@ class TablePlan:
     # Kafka or MQTT URL that `stream` publishes to instead of inserting into the table.
     stream_to: str | None = None
     columns: dict[str, ColumnOverride] = field(default_factory=dict)
+    quality: QualitySettings | None = None
 
 
 @dataclass
@@ -87,6 +91,35 @@ class PlanFile:
             _apply(col, table.columns.get(col.name), where=f"{self.source}: {info.name}.{col.name}")
             for col in info.columns
         ]
+
+    def quality_for(
+        self, info: TableInfo, overrides: dict[str, float | None] | None = None
+    ) -> QualitySettings | None:
+        """Data quality problems of this table, with table wide ``overrides`` on top."""
+        table = self.tables.get(info.name)
+        settings = table.quality if table else None
+        if settings is not None:
+            unknown = sorted(set(settings.columns) - {c.name for c in info.columns})
+            if unknown:
+                raise PlanFileError(
+                    f"{self.source}: {info.name}.quality has no column {', '.join(unknown)}."
+                )
+        return with_overrides(settings, overrides)
+
+
+def with_overrides(
+    settings: QualitySettings | None, overrides: dict[str, float | None] | None
+) -> QualitySettings | None:
+    """``settings`` with the table wide rates that ``overrides`` sets (e.g. from --inject-*)."""
+    if overrides and any(v is not None for v in overrides.values()):
+        settings = (settings or QualitySettings()).with_table_rates(**overrides)
+    return None if settings is None or settings.is_empty() else settings
+
+
+def quality_or_overrides(
+    plan: PlanFile | None, info: TableInfo, overrides: dict[str, float | None] | None = None
+) -> QualitySettings | None:
+    return plan.quality_for(info, overrides) if plan else with_overrides(None, overrides)
 
 
 def plans_or_suggestions(plan: PlanFile | None, info: TableInfo) -> list[ColumnPlan]:
@@ -174,6 +207,11 @@ def parse_plan(data: dict[str, object], *, source: str = "plan file") -> PlanFil
             raise PlanFileError(f"{where}.columns must be a table.")
         for col_name, raw_col in columns.items():
             table.columns[col_name] = _parse_column(raw_col, f"{where}.columns.{col_name}")
+        if "quality" in raw_table:
+            try:
+                table.quality = parse_quality(raw_table["quality"], f"{where}.quality")
+            except QualityError as exc:
+                raise PlanFileError(str(exc)) from None
         plan.tables[name] = table
     return plan
 

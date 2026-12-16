@@ -8,9 +8,10 @@ from typing import Any
 
 from sqlalchemy import Engine, MetaData, Table, func, select
 
-from datafaker.db.introspect import TableInfo
+from datafaker.db.introspect import TableInfo, constrained_columns
 from datafaker.generate.generator import GenerationError, RowGenerator
 from datafaker.generate.heuristics import ColumnPlan
+from datafaker.generate.quality import QualitySettings, Target
 
 FK_SAMPLE_LIMIT = 10_000  # parent keys read per foreign key column
 UNIQUE_SAMPLE_LIMIT = 200_000
@@ -36,11 +37,15 @@ def build_generator(
     locale: str,
     fk_values_override: dict[str, list[Any]] | None = None,
     timezone: str | None = None,
+    quality: QualitySettings | None = None,
+    target: Target = Target.DATABASE,
 ) -> RowGenerator:
     """Create a generator primed with data from the database (FK targets, used keys).
 
     ``fk_values_override`` gives the candidate values for some FK columns instead of reading
     them from the referenced table, e.g. the keys of parent rows generated in the same export.
+    ``quality`` adds data quality problems; ``target`` says whether the rows go to a
+    database, which leaves out the problems its constraints would refuse, or to a file.
     """
     fk_values_override = fk_values_override or {}
     table = reflect(engine, info.name)
@@ -55,11 +60,11 @@ def build_generator(
                 fk_values[col.name] = list(fk_values_override[col.name])
             elif plan.strategy == "foreign_key" and col.foreign_key:
                 ref_table, ref_col = col.foreign_key.rsplit(".", 1)
-                target = reflect(engine, ref_table) if ref_table != info.name else table
+                parent = reflect(engine, ref_table) if ref_table != info.name else table
                 rows = db.execute(
-                    select(target.c[ref_col])
+                    select(parent.c[ref_col])
                     .distinct()
-                    .where(target.c[ref_col].is_not(None))
+                    .where(parent.c[ref_col].is_not(None))
                     .limit(FK_SAMPLE_LIMIT)
                 )
                 fk_values[col.name] = [r[0] for r in rows]
@@ -81,6 +86,11 @@ def build_generator(
                 select(column).where(column.is_not(None)).limit(UNIQUE_SAMPLE_LIMIT)
             )
             existing_unique[col.name] = {r[0] for r in existing}
+
+    checked: frozenset[str] = frozenset()
+    keep_fresh: frozenset[str] = frozenset()
+    if quality is not None and not quality.is_empty() and target is Target.DATABASE:
+        checked, keep_fresh = constrained_columns(engine, info)
 
     return RowGenerator(
         plans,

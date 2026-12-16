@@ -167,6 +167,35 @@ Times (time series, recent dates) are written in UTC unless you choose otherwise
 
 Options given on the command line (`-n`, `--seed`, `--locale`, `--timezone`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
 
+### Data quality issues on purpose
+
+Clean data does not test much. To check how a pipeline, a validation or a dashboard copes with dirty data, ask for a share of problems on top of the plan:
+
+```sh
+datafaker export readings -n 5000 --inject-nulls 2 --inject-duplicates 1 \
+    --inject-out-of-range 1 --inject-invalid 0.5 -o readings.csv
+```
+
+| Option | Plan file key | What it does |
+| --- | --- | --- |
+| `--inject-duplicates` | `duplicate_pct` | rows that repeat an earlier row |
+| `--inject-nulls` | `null_pct` | empty values, also in NOT NULL columns (files only) |
+| `--inject-out-of-range` | `out_of_range_pct` | numbers beyond min and max (or far from the mean), meters that read negative, dates in the future or `1970-01-01`, values not in the list, references to missing parents (files only) |
+| `--inject-invalid` | `invalid_pct` | wrong formats: `" text "`, `N/A`, wrong case, emails without `@`, `12,5`, `31/12/2026`, `yes` for a boolean |
+
+Percentages are of values (of rows for duplicates). The options apply to every column but the primary key and work with `fill`, `stream`, `export` and `sandbox`. A plan file can set them per table, and per column:
+
+```toml
+[tables.readings.quality]
+duplicate_pct = 1
+null_pct = 2
+
+[tables.readings.quality.columns.temperature]
+out_of_range_pct = 5           # this column only
+```
+
+Where the rows go decides what is possible. A database refuses values that break its constraints, so inserts, streams, the sandbox and SQL or SQLite exports leave those problems out and list them: NULL in NOT NULL columns, text in number or date columns, values in key, unique, foreign key or CHECK columns. A duplicate row there gets its own keys. CSV, JSON and Parquet files take every problem, including exact duplicate rows. Problems have their own random generator: with a seed, the clean data is the same as without them, with the same problems on top. In the web UI, **Data quality issues** on a table page and on the export page set the table wide percentages.
+
 ## Data profiles
 
 Besides Faker values, ranges, lists and patterns, each column can use one of these strategies. They are picked automatically from the column name when it says what it holds (English or Spanish), and you can choose them for any numeric or text column in the web UI or a plan file:
@@ -328,6 +357,7 @@ tests/
 - [x] Oracle and SQL Server integration tests in CI
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [x] Read-only connections enforced by Oracle too
+- [x] Data quality issues on purpose: duplicates, nulls, out of range values, invalid formats
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
 - [x] Realistic relations between tables: skewed rows per parent (Zipf, Pareto), coverage, min and max per parent
 - [ ] Ideas: correlated columns (e.g. power that follows the machine state)
