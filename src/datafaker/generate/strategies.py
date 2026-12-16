@@ -121,6 +121,7 @@ STRATEGIES: dict[str, Strategy] = {
                 Param("max", "Max", "float", 100.0),
                 Param("step", "Max change per row", "float", 1.0),
                 Param("decimals", "Decimals", "int", 2),
+                Param("group_by", "Separate signal per (column)", "text", ""),
             ),
         ),
         Strategy(

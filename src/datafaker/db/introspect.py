@@ -93,6 +93,7 @@ class ColumnInfo:
     scale: int | None = None
     enum_values: tuple[str, ...] = ()
     json_text: bool = False  # text that must hold valid JSON, e.g. a MariaDB JSON column
+    timezone: bool = False  # a date and time that stores its zone, e.g. timestamptz
 
     @property
     def generated_by_db(self) -> bool:
@@ -163,6 +164,7 @@ def describe_table(engine: Engine, table: str) -> TableInfo:
             precision=getattr(col["type"], "precision", None),
             scale=getattr(col["type"], "scale", None),
             enum_values=tuple(getattr(col["type"], "enums", None) or ()),
+            timezone=bool(getattr(col["type"], "timezone", False)),
         )
         for col in insp.get_columns(table)
     ]

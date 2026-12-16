@@ -80,3 +80,76 @@ def test_limits(sqlite_db, rows, interval):
             rows_per_tick=rows,
             interval=interval,
         )
+
+
+@pytest.fixture
+def plant(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "plant.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE maquinas (id INTEGER PRIMARY KEY, nombre VARCHAR(20));
+        INSERT INTO maquinas (nombre) VALUES ('a'), ('b'), ('c');
+        CREATE TABLE lecturas (
+            id INTEGER PRIMARY KEY,
+            maquina_id INTEGER NOT NULL REFERENCES maquinas(id),
+            fecha DATETIME NOT NULL,
+            rpm INTEGER
+        );
+        """
+    )
+    con.close()
+    return make_engine(build_sqlite_url(path))
+
+
+def lecturas_generator(engine, seed):
+    from datafaker.generate.strategies import default_params
+
+    info = describe_table(engine, "lecturas")
+    plans = []
+    for c in info.columns:
+        p = suggest(c)
+        if c.name == "fecha":
+            p.strategy, p.params = "timeseries", {"interval": 5}
+        if c.name == "rpm":
+            params = default_params("walk") | {"min": 0, "max": 1800, "step": 20, "decimals": 0}
+            p.strategy, p.params = "walk", params | {"group_by": "maquina_id"}
+        plans.append(p)
+    return info, build_generator(engine, info, plans, seed=seed, locale="en_US")
+
+
+def rows_of(engine):
+    from sqlalchemy import text
+
+    with engine.connect() as db:
+        return db.execute(text("SELECT id, maquina_id, fecha, rpm FROM lecturas ORDER BY id")).all()
+
+
+def test_stream_continues_each_group_and_time_moves_forward(plant):
+    from datafaker.generate.stream import StreamJob, run_stream
+
+    info, gen = lecturas_generator(plant, seed=1)
+    insert_rows(plant, info, gen, 60)
+    history = rows_of(plant)
+    last_rpm = {}
+    for _, machine, _, rpm in history:
+        last_rpm[machine] = rpm
+    last_time = max(r[2] for r in history)
+
+    # A new stream starts with a fresh generator, like a new `datafaker stream` run.
+    info, gen = lecturas_generator(plant, seed=1)
+    job = StreamJob("j", "c", "lecturas", rows_per_tick=6, interval=0.1, started_at=None)
+    run_stream(plant, info, gen, job, max_ticks=3)
+    assert job.status == "stopped" and job.inserted == 18
+
+    new = rows_of(plant)[len(history) :]
+    times = [r[2] for r in new]
+    assert times[0] > last_time
+    assert times == sorted(times) and len(set(times)) == len(times)
+    seen = set()
+    for _, machine, _, rpm in new:
+        if machine not in seen:  # first new reading of each machine continues its last one
+            assert abs(rpm - last_rpm[machine]) <= 20 + 1
+            seen.add(machine)

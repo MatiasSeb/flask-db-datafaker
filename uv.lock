@@ -229,6 +229,7 @@ dependencies = [
     { name = "flask" },
     { name = "flask-wtf" },
     { name = "sqlalchemy" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -275,6 +276,7 @@ requires-dist = [
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2.4" },
     { name = "pyodbc", marker = "extra == 'mssql'", specifier = ">=5.5" },
     { name = "sqlalchemy", specifier = ">=2.1" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 provides-extras = ["mysql", "postgres", "oracle", "mssql", "parquet", "all"]
 

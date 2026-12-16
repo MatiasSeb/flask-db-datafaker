@@ -54,7 +54,7 @@ Types are copied in their portable form: engine-specific ones such as `inet` bec
 
 ### Streaming
 
-From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
+From a table page, **Start streaming** keeps inserting N rows every X seconds in the background, which is handy to watch a dashboard update live. Sensor columns keep drifting smoothly between ticks and time series columns use the current time. A stream picks up where the table left off: each sensor signal (per group with `group_by`) continues from its last value in the table, and time series continue after the latest time already written, spreading each tick's rows up to now, so times only move forward and ticks never overlap. The **Streams** page shows each stream's progress and lets you stop it; disconnecting stops them all.
 
 ![The Streams page with one running stream](https://raw.githubusercontent.com/MatiasSeb/flask-db-datafaker/master/docs/screenshots/streams.png)
 
@@ -92,6 +92,7 @@ A plan file only needs what you want to change; every other column keeps the sug
 ```toml
 locale = "es_CL"
 seed = 42                      # same file, same data
+timezone = "UTC"               # zone of generated times (default UTC)
 
 [tables.readings]
 rows = 5000                    # used by fill, export and sandbox unless you pass -n
@@ -102,6 +103,12 @@ min = 40
 max = 85
 null_pct = 2                   # 2% of rows get NULL
 
+[tables.readings.columns.rpm]
+strategy = "walk"
+min = 0
+max = 1800
+group_by = "machine_id"        # one signal per machine instead of one shared curve
+
 [tables.readings.columns.status]
 strategy = "choice"
 values = ["running", "idle", "alarm"]
@@ -109,7 +116,11 @@ values = ["running", "idle", "alarm"]
 
 In the web UI, **Plan file** on a table page downloads the settings you chose there (columns, rows, seed, language) as such a file, and loads one back.
 
-Options given on the command line (`-n`, `--seed`, `--locale`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
+`group_by` on a `walk` column keeps a separate signal for each value of another column of the same table, each starting from its own point (drawn from the seed, so still reproducible). Without it, every machine shares one curve. The web UI has the same setting, **Separate signal per (column)**.
+
+Times (time series, recent dates) are written in UTC unless you choose otherwise: `timezone` in the plan file, `--timezone` on the command line (`UTC`, `local` or a name such as `America/Santiago`), or `DATAFAKER_TIMEZONE` for the web UI and as the default of every command. Columns without a time zone get the wall clock time of that zone.
+
+Options given on the command line (`-n`, `--seed`, `--locale`, `--timezone`) win over the file. A mistake in the file stops the command before anything is written and names the table and column, e.g. `plan.toml: readings.rpm: uuid does not fit the column type INTEGER`. Strategies and their settings are the same as in the web UI; `datafaker plan` lists them at the top of the file.
 
 ## Supported databases
 
@@ -162,6 +173,7 @@ datafaker [serve] [--host 127.0.0.1] [--port 5000] [--debug]
 | `DATAFAKER_SECRET_KEY` | random per run | Session signing key |
 | `DATAFAKER_CONNECT_TIMEOUT` | `5` | Seconds to wait when connecting |
 | `DATAFAKER_DEBUG` | off | Flask debug mode |
+| `DATAFAKER_TIMEZONE` | `UTC` | Zone of generated times: `UTC`, `local` or e.g. `America/Santiago` |
 
 ## Security model
 

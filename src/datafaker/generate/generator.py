@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import random
 import uuid
 from collections.abc import Iterator, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from faker import Faker
 
@@ -29,10 +31,37 @@ LOCALES: dict[str, str] = {
 }
 
 UNIQUE_RETRIES = 200
+DEFAULT_TIMEZONE = "UTC"
 
 
 class GenerationError(ValueError):
     """Raised when the plan cannot produce valid rows (e.g. FK target table is empty)."""
+
+
+def default_timezone() -> str:
+    """``DATAFAKER_TIMEZONE`` when set, else UTC."""
+    return os.environ.get("DATAFAKER_TIMEZONE", "").strip() or DEFAULT_TIMEZONE
+
+
+def resolve_timezone(name: str | None) -> dt.tzinfo | None:
+    """``UTC``, ``local`` (this computer's zone, returned as None) or an IANA name."""
+    name = (name or default_timezone()).strip()
+    if name.lower() == "local":
+        return None
+    if name.upper() == "UTC":
+        return dt.UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise GenerationError(
+            f"Unknown time zone {name!r}. Use UTC, local or a name such as America/Santiago."
+        ) from None
+
+
+def now_in(tz: dt.tzinfo | None) -> dt.datetime:
+    """Current time in ``tz`` (None: local) as a naive datetime, to the second."""
+    now = dt.datetime.now(tz) if tz is not None else dt.datetime.now()
+    return now.replace(tzinfo=None, microsecond=0)
 
 
 class RowGenerator:
@@ -51,11 +80,13 @@ class RowGenerator:
         fk_values: dict[str, list[Any]] | None = None,
         existing_unique: dict[str, set[Any]] | None = None,
         now: dt.datetime | None = None,
+        timezone: str | None = None,
     ) -> None:
         if locale not in LOCALES:
             raise GenerationError(f"Unsupported locale: {locale}")
         self.plans = [p for p in plans if p.strategy != "db_default"]
         self.rng = random.Random(seed)  # noqa: S311 - fake data, not security
+        self.seed = seed
         self.faker = Faker(locale)
         self.faker.seed_instance(seed if seed is not None else self.rng.randrange(2**32))
         self.fk_values = fk_values or {}
@@ -64,8 +95,15 @@ class RowGenerator:
             for p in self.plans
             if p.column.unique
         }
-        self.now = now or dt.datetime.now().replace(microsecond=0)
-        self._state: dict[str, Any] = {}
+        self.tz = resolve_timezone(timezone)
+        self.now = now or self.current_time()
+        # Stream mode: time series continue after ``last_time`` instead of ending at ``now``
+        # with a fixed interval, so successive ticks never overlap.
+        self.continuous = False
+        self.last_time: dict[str, dt.datetime] = {}
+        self._run_base: dict[str, dt.datetime] = {}
+        self._group_seed: int | None = None
+        self._state: dict[Any, Any] = {}
         self._produced = 0
         self._run_start = 0
         for p in self.plans:
@@ -75,10 +113,34 @@ class RowGenerator:
                     f"Column {p.column.name} references {p.column.foreign_key}, "
                     "which has no rows yet. Fill that table first."
                 )
+        generated = set(self.columns)
+        for p in self.plans:
+            group = self.group_column(p)
+            if group and group not in generated:
+                raise GenerationError(
+                    f"Column {p.column.name} keeps a signal per {group}, but {group} is not "
+                    "generated here (it is left to the database or is not a column of this "
+                    "table)."
+                )
 
     @property
     def columns(self) -> list[str]:
         return [p.column.name for p in self.plans]
+
+    def current_time(self) -> dt.datetime:
+        return now_in(self.tz)
+
+    @staticmethod
+    def group_column(plan: ColumnPlan) -> str:
+        """The column whose values each get their own signal (walk ``group_by``), or ''."""
+        if plan.strategy != "walk":
+            return ""
+        return str(plan.params.get("group_by") or "").strip()
+
+    @staticmethod
+    def walk_key(name: str, group: Any) -> Any:
+        """Key of a walk's state: the column, or (column, group value) with ``group_by``."""
+        return (name, group) if group is not None else name
 
     def rows(self, count: int, *, total: int | None = None) -> list[dict[str, Any]]:
         """Generate ``count`` rows. ``total`` is the full run size, used by time series."""
@@ -101,23 +163,31 @@ class RowGenerator:
         index = self._produced
         self._produced += 1
         row: dict[str, Any] = {}
-        for plan in self.plans:
+        # Walks kept per group read their group's value, so they come after the others.
+        ordered = sorted(self.plans, key=lambda p: bool(self.group_column(p)))
+        for plan in ordered:
             col = plan.column
             if col.nullable and plan.null_pct and self.rng.randrange(100) < plan.null_pct:
                 row[col.name] = None
                 continue
             if col.unique:
-                row[col.name] = self._unique_value(plan, index, total)
+                row[col.name] = self._unique_value(plan, index, total, row)
             else:
-                row[col.name] = coerce(self._value(plan, index, total), col)
-        return row
+                row[col.name] = coerce(self._value(plan, index, total, row), col)
+            value = row[col.name]
+            if col.timezone and isinstance(value, dt.datetime) and value.tzinfo is None:
+                # Times are wall clock times of the chosen zone: say which, so a column
+                # that stores the zone (timestamptz) keeps the right instant.
+                zone = self.tz or dt.datetime.now().astimezone().tzinfo
+                row[col.name] = value.replace(tzinfo=zone)
+        return {name: row[name] for name in self.columns}
 
-    def _unique_value(self, plan: ColumnPlan, index: int, total: int) -> Any:
+    def _unique_value(self, plan: ColumnPlan, index: int, total: int, row: dict[str, Any]) -> Any:
         col = plan.column
         seen = self.seen[col.name]
         value: Any = None
         for _ in range(UNIQUE_RETRIES):
-            value = coerce(self._value(plan, index, total), col)
+            value = coerce(self._value(plan, index, total, row), col)
             if value is None or value not in seen:
                 break
         else:
@@ -145,7 +215,7 @@ class RowGenerator:
             "Widen its range or generate fewer rows."
         )
 
-    def _value(self, plan: ColumnPlan, index: int, total: int) -> Any:
+    def _value(self, plan: ColumnPlan, index: int, total: int, row: dict[str, Any]) -> Any:
         p = plan.params
         name = plan.column.name
         match plan.strategy:
@@ -164,9 +234,13 @@ class RowGenerator:
                 return round(self.rng.uniform(float(p["min"]), float(p["max"])), int(p["decimals"]))
             case "walk":
                 lo, hi, step = float(p["min"]), float(p["max"]), float(p["step"])
-                current = self._state.get(name)
+                group = self.group_column(plan)
+                key = self.walk_key(name, row.get(group)) if group else name
+                current = self._state.get(key)
                 if current is None:
-                    current = self.rng.uniform(lo + (hi - lo) * 0.3, lo + (hi - lo) * 0.7)
+                    # Each group starts from its own point, drawn from its own seed.
+                    rng = self._group_rng(name, row.get(group)) if group else self.rng
+                    current = rng.uniform(lo + (hi - lo) * 0.3, lo + (hi - lo) * 0.7)
                 else:
                     current += self.rng.uniform(-step, step)
                     if current > hi:  # bounce off the limits
@@ -174,7 +248,7 @@ class RowGenerator:
                     if current < lo:
                         current = lo + (lo - current)
                     current = min(max(current, lo), hi)
-                self._state[name] = current
+                self._state[key] = current
                 return round(current, int(p["decimals"]))
             case "sequence":
                 key = f"{name}:seq"
@@ -192,6 +266,8 @@ class RowGenerator:
             case "timeseries":
                 interval = int(p["interval"])
                 position = index - self._run_start
+                if self.continuous:
+                    return self._continued_time(name, interval, position, total)
                 return self.now - dt.timedelta(seconds=interval * (total - 1 - position))
             case "time":
                 return self.faker.time_object()
@@ -209,6 +285,33 @@ class RowGenerator:
             case "bytes":
                 return self.rng.randbytes(int(p["size"]))
         raise GenerationError(f"Unknown strategy: {plan.strategy}")
+
+    def _group_rng(self, name: str, group: Any) -> random.Random:
+        if self._group_seed is None:
+            self._group_seed = self.seed if self.seed is not None else self.rng.getrandbits(64)
+        return random.Random(f"{self._group_seed}|{name}|{group!r}")  # noqa: S311
+
+    def _continued_time(self, name: str, interval: int, position: int, total: int) -> dt.datetime:
+        """Spread this run's rows after the last time written, up to ``now``.
+
+        Times only move forward: from one run to the next and within a run. Without a last
+        time (empty table) the run ends at ``now`` with ``interval`` seconds between rows.
+        """
+        if position == 0 or name not in self._run_base:
+            last = self.last_time.get(name)
+            if last is None:
+                last = self.now - dt.timedelta(seconds=interval * total)
+            self._run_base[name] = last
+        base = self._run_base[name]
+        span = (self.now - base).total_seconds()
+        if span <= 0:  # the last time is ahead of the clock: keep going forward anyway
+            value = base + dt.timedelta(seconds=interval * (position + 1))
+        elif span >= total:  # at least a second per row: keep whole seconds
+            value = base + dt.timedelta(seconds=int(span * (position + 1) // total))
+        else:
+            value = base + dt.timedelta(microseconds=int(span * 1e6 * (position + 1) // total))
+        self.last_time[name] = value
+        return value
 
 
 def coerce(value: Any, col: ColumnInfo) -> Any:

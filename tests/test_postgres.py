@@ -164,3 +164,29 @@ def test_sandbox_into_sqlite_reports_postgres_checks(pg_with_checks, tmp_path):
         assert "ix_telemetry_time" in {i["name"] for i in inspect(sb).get_indexes("telemetry")}
     finally:
         sb.dispose()
+
+
+def test_stream_continues_after_timestamptz_history(pg):
+    from datafaker.generate.stream import StreamJob, run_stream
+
+    _, engine, _ = pg
+    fill(engine, "plants", 2)
+    fill(engine, "devices", 4)
+    fill(engine, "telemetry", 50)
+    with engine.connect() as db:
+        before = db.execute(text("SELECT max(reading_time) FROM telemetry")).scalar()
+    info = describe_table(engine, "telemetry")
+    gen = build_generator(engine, info, [suggest(c) for c in info.columns], seed=2, locale="en_US")
+    job = StreamJob("j", "c", "telemetry", rows_per_tick=5, interval=0.1, started_at=None)
+    run_stream(engine, info, gen, job, max_ticks=2)
+    assert job.status == "stopped", job.error
+    with engine.connect() as db:
+        times = (
+            db.execute(
+                text("SELECT reading_time FROM telemetry WHERE reading_time > :t ORDER BY id"),
+                {"t": before},
+            )
+            .scalars()
+            .all()
+        )
+    assert len(times) == 10 and times == sorted(times)
