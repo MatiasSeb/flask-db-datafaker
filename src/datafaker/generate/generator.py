@@ -89,12 +89,17 @@ class RowGenerator:
         now: dt.datetime | None = None,
         timezone: str | None = None,
         fk_counts: dict[str, dict[Any, int]] | None = None,
+        unique_keys: dict[tuple[str, ...], set[tuple[Any, ...]]] | None = None,
         quality: QualitySettings | None = None,
         target: Target = Target.DATABASE,
         checked: frozenset[str] = frozenset(),
         keep_fresh: frozenset[str] = frozenset(),
     ) -> None:
-        """``fk_counts``: rows each parent already has, per foreign key column."""
+        """``fk_counts``: rows each parent already has, per foreign key column.
+
+        ``unique_keys``: composite unique keys (tuples of column names) with the combinations
+        already used; no generated row repeats one.
+        """
         if locale not in LOCALES:
             raise GenerationError(f"Unsupported locale: {locale}")
         self.plans = [p for p in plans if p.strategy != "db_default"]
@@ -109,6 +114,12 @@ class RowGenerator:
             p.column.name: set((existing_unique or {}).get(p.column.name, set()))
             for p in self.plans
             if p.column.unique
+        }
+        by_name = {p.column.name: p for p in self.plans}
+        self.unique_keys: dict[tuple[str, ...], set[tuple[Any, ...]]] = {
+            key: set(used)
+            for key, used in (unique_keys or {}).items()
+            if all(name in by_name for name in key)
         }
         self.tz = resolve_timezone(timezone)
         self.now = now or self.current_time()
@@ -263,17 +274,44 @@ class RowGenerator:
             if col.nullable and plan.null_pct and self.rng.randrange(100) < plan.null_pct:
                 row[col.name] = None
                 continue
-            if col.unique:
-                row[col.name] = self._unique_value(plan, index, total, row)
-            else:
-                row[col.name] = coerce(self._value(plan, index, total, row), col)
-            value = row[col.name]
-            if col.timezone and isinstance(value, dt.datetime) and value.tzinfo is None:
-                # Times are wall clock times of the chosen zone: say which, so a column
-                # that stores the zone (timestamptz) keeps the right instant.
-                zone = self.tz or dt.datetime.now().astimezone().tzinfo
-                row[col.name] = value.replace(tzinfo=zone)
+            row[col.name] = self._column_value(plan, index, total, row)
+        for key in self.unique_keys:
+            self._unique_combination(key, index, total, row)
         return {name: row[name] for name in self.columns}
+
+    def _column_value(self, plan: ColumnPlan, index: int, total: int, row: dict[str, Any]) -> Any:
+        col = plan.column
+        if col.unique:
+            value = self._unique_value(plan, index, total, row)
+        else:
+            value = coerce(self._value(plan, index, total, row), col)
+        if col.timezone and isinstance(value, dt.datetime) and value.tzinfo is None:
+            # Times are wall clock times of the chosen zone: say which, so a column
+            # that stores the zone (timestamptz) keeps the right instant.
+            zone = self.tz or dt.datetime.now().astimezone().tzinfo
+            value = value.replace(tzinfo=zone)
+        return value
+
+    def _unique_combination(
+        self, key: tuple[str, ...], index: int, total: int, row: dict[str, Any]
+    ) -> None:
+        """Draw columns of ``key`` again until their combination is new.
+
+        A combination with a NULL never collides: databases let NULLs repeat in unique keys.
+        """
+        used = self.unique_keys[key]
+        plans = [p for p in self.plans if p.column.name in key]
+        for _ in range(UNIQUE_RETRIES):
+            combination = tuple(row[name] for name in key)
+            if any(v is None for v in combination) or combination not in used:
+                used.add(combination)
+                return
+            plan = self.rng.choice(plans)
+            row[plan.column.name] = self._column_value(plan, index, total, row)
+        raise GenerationError(
+            f"Could not find a new combination of {', '.join(key)}, which must be unique "
+            "together. Widen the range of one of them or generate fewer rows."
+        )
 
     def _unique_value(self, plan: ColumnPlan, index: int, total: int, row: dict[str, Any]) -> Any:
         col = plan.column

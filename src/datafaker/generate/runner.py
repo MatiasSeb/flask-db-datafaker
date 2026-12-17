@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import Engine, MetaData, Table, func, select
 
-from datafaker.db.introspect import TableInfo, constrained_columns
+from datafaker.db.introspect import TableInfo, composite_unique_keys, constrained_columns
 from datafaker.generate.generator import GenerationError, RowGenerator
 from datafaker.generate.heuristics import ColumnPlan
 from datafaker.generate.quality import QualitySettings, Target
@@ -52,8 +52,16 @@ def build_generator(
     fk_values: dict[str, list[Any]] = {}
     fk_counts: dict[str, dict[Any, int]] = {}
     existing_unique: dict[str, set[Any]] = {}
+    # Composite unique keys made only of columns we generate: their combinations must not
+    # repeat, neither among new rows nor with rows already in the table.
+    generated = {p.column.name for p in plans if p.strategy != "db_default"}
+    unique_keys = [k for k in composite_unique_keys(engine, info) if set(k) <= generated]
+    existing_keys: dict[tuple[str, ...], set[tuple[Any, ...]]] = {}
 
     with engine.connect() as db:
+        for key in unique_keys:
+            found = db.execute(select(*[table.c[c] for c in key]).limit(UNIQUE_SAMPLE_LIMIT))
+            existing_keys[key] = {tuple(r) for r in found}
         for plan in plans:
             col = plan.column
             if plan.strategy == "foreign_key" and col.name in fk_values_override:
@@ -100,6 +108,7 @@ def build_generator(
         existing_unique=existing_unique,
         timezone=timezone,
         fk_counts=fk_counts,
+        unique_keys=existing_keys,
         quality=quality,
         target=target,
         checked=checked,
