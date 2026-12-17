@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
+
+**Upgrading:** tables with a composite unique key (composite primary key, multi-column UNIQUE or unique index) can get different values in those columns for the same seed, since repeated combinations are now drawn again. Everything else gives the same data as 1.3.0 unless you use the new settings.
 
 - New strategy `correlated`: a numeric column that follows another column of the same row, as `offset + factor * source ^ exponent` plus optional `noise`, kept between optional `min` and `max`. Text sources (machine states, shifts) get a number per value with `map = "running:45,idle:5"`. Chains of correlated columns work, in any table order; loops and unknown sources are refused with a clear message. Available in plan files, the CLI and the web UI. Plans that do not use it give the same data as before.
 - Web UI: `group_by` and the new `source` are chosen from a list of the table's columns instead of typed.
