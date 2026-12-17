@@ -357,10 +357,11 @@ tests/
 - [x] Oracle and SQL Server integration tests in CI
 - [x] Per-group sensor signals, streams that continue the table, configurable time zone
 - [x] Read-only connections enforced by Oracle too
-- [x] Data quality issues on purpose: duplicates, nulls, out of range values, invalid formats
 - [x] Data profiles for many environments: meters, daily cycles, machine states, measurements around a target, anomalies, weighted lists
+- [x] Correlated columns (e.g. power that follows the machine state)
 - [x] Realistic relations between tables: skewed rows per parent (Zipf, Pareto), coverage, min and max per parent
-- [ ] Ideas: correlated columns (e.g. power that follows the machine state)
+- [x] Streams to Kafka and MQTT for live telemetry
+- [x] Data quality issues on purpose: duplicates, nulls, out of range values, invalid formats
 
 ## Releasing
 
